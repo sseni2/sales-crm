@@ -45,6 +45,17 @@ catch (e) {
 const diag = { at: new Date().toISOString(), login: 'ok', days: DAYS, inbox: 0, band: 0, nameMatch: 0, cp: 0, mails: [], sample: null };
 const fresh = [];
 const known = await knownKeys('mail-', since.toISOString());
+// 편지함별 밴드 메일 수(스팸함 등으로 빠졌는지 확인용, 건수만)
+diag.folders = {};
+for (const f of await client.list().catch(() => [])) {
+  if (f.flags?.has?.('\\Noselect')) continue;
+  try {
+    const st = await client.status(f.path, { messages: true });
+    const l = await client.getMailboxLock(f.path, { readOnly: true });
+    try { diag.folders[f.name || f.path] = { all: st.messages, band: ((await client.search({ since, from: 'band.us' }, { uid: true })) || []).length }; }
+    finally { l.release(); }
+  } catch (e) { diag.folders[f.name || f.path] = { err: String(e.message).slice(0, 60) }; }
+}
 const lock = await client.getMailboxLock('INBOX', { readOnly: true });
 try {
   const uids = (await client.search({ since }, { uid: true })) || [];
