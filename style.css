@@ -226,3 +226,5 @@ details.fold{border-top:1px solid var(--line)}details.fold:first-child{border-to
 details.fold>summary{display:flex;justify-content:space-between;align-items:center;padding:13px 2px;font-size:15px;font-weight:600;list-style:none;cursor:pointer}
 details.fold>summary::-webkit-details-marker{display:none}
 details.fold>summary span{color:var(--sub);font-size:13px;font-weight:400}
+.qrow{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:4px}
+.qrow .btn{padding:10px 4px;font-size:14px}

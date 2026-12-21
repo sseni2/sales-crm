@@ -905,6 +905,7 @@ async function renderManual() {
     <h3>기업 화면</h3>
     <ul>
       <li><b>전화</b>를 누르고 통화를 마친 뒤 앱으로 돌아오면 통화 기록 창이 저절로 뜹니다.</li>
+      <li>기록 창 맨 위 <b>한 번에 저장</b> 버튼은 누르면 바로 저장됩니다. <b>부재중</b> → 다음 영업일 10시 재통화, <b>자료 안내</b> → 2영업일 뒤 자료 확인 통화, <b>관심</b> → 단계 '관심' + 3영업일 뒤 후속 통화, <b>거절</b> → 단계 '거절'(예약 없음). 기존 연락 예약은 완료로 바뀝니다. 고칠 것은 기록의 수정 버튼으로 고칩니다.</li>
       <li><b>＋ 통화·활동 기록</b>: 전화·방문·미팅 내용을 계속 쌓습니다. 기록마다 수정·삭제가 됩니다.</li>
       <li><b>다음 연락 예약</b>: 날짜를 넣으면 그날 아침 알림이 옵니다.</li>
       <li><b>성사 기록</b>: 계좌개설·상품가입과 만기를 적습니다.</li>
@@ -943,6 +944,12 @@ async function renderManual() {
     </ul>
     <h3>공시 신호</h3>
     <p>매일 아침 7시·저녁 7시 반에 DART 공시를 읽어 대상 기업 것만 모읍니다. 증자·자산 매각처럼 돈이 들어오는 공시는 단기 운용 제안 기회로 표시합니다.</p>
+    <h3>계좌 여부 일괄 갱신</h3>
+    <ul>
+      <li>설정 탭 <b>계좌 여부 일괄 갱신</b>에서 사내 시스템으로 계좌를 대조한 엑셀(.xlsx·.csv)을 고릅니다. 사업자번호 열과 계좌여부 열(Y·보유 / N·없음 / 확인필요)만 있으면 됩니다.</li>
+      <li>바뀔 건수(계좌보유로·계좌없음으로·대조필요로)와 회사 이름 일부를 먼저 보여 주고, <b>N곳 바꾸기</b>를 눌러야 바뀝니다. 계좌 여부 말고는 아무것도 바꾸지 않고 새 기업도 추가하지 않습니다.</li>
+      <li>계좌보유로 바뀐 곳은 다른 관리자 고객이라 콜·전단채 추천에서 빠집니다.</li>
+    </ul>
     <h3>실수했을 때</h3>
     <ul>
       <li>지운 기록·예약·성사·기업은 설정 → <b>휴지통</b>에서 30일 안에 되살립니다.</li>
@@ -1477,12 +1484,24 @@ function readNext(p) {
 }
 
 // ───────── 통화·활동 기록 ─────────
+// 원터치 저장: 결과·다음 연락(영업일 기준)·단계를 한 번에
+const QUICK = [
+  { label: '부재중', out: '부재중', days: 1, note: '재통화' },
+  { label: '자료 안내', out: '자료 요청', days: 2, note: '자료 확인 통화' },
+  { label: '관심', out: '담당자 통화', days: 3, note: '후속 통화', stage: '관심' },
+  { label: '거절', out: '관심없음/거절', days: 0, stage: '거절' },
+];
+// 오늘부터 영업일 n일 뒤 (토·일 건너뜀)
+function bizDays(n) { let d = sod(); while (n > 0) { d = addDays(d, 1); if (d.getDay() % 6) n--; } return d; }
 async function openActivity(companyId, preset = {}) {
   if (preset.edit) return openActivityEdit(companyId, preset.edit);
   const c = must(await sb.from('companies').select('id,name,stage,assignee,district').eq('id', companyId).single());
   const at = preset.occurred_at ? new Date(preset.occurred_at) : new Date();
   openSheet(`<h2>통화·활동 기록</h2><div class="sub">${esc(c.name)} · 통화·방문할 때마다 새로 추가하세요</div>
     <div class="two"><div><label>일시</label><input type="date" id="ad" value="${ymd(at)}"></div><div><label>&nbsp;</label><input type="time" id="at" value="${hm(at)}"></div></div>
+    <label>한 번에 저장 <span class="muted">(누르면 바로 저장 · 다음 연락 자동)</span></label>
+    <div class="qrow">${QUICK.map((q, i) => `<button type="button" class="btn sec sm" data-quick="${i}">${q.label}</button>`).join('')}</div>
+    <div class="muted" style="margin:4px 0 2px">자세히 남길 때는 아래를 채우고 저장</div>
     <label>유형</label>${chips('kind', KINDS, preset.kind || '전화')}
     <label>결과 <span class="muted">(다시 누르면 선택 해제)</span></label>${chips('out', OUTCOMES, '', false, true)}
     <label>통화 상대</label><input id="cp" placeholder="예: 김OO 재무팀장">
@@ -1499,6 +1518,17 @@ async function openActivity(companyId, preset = {}) {
       if (['부재중', '재연락 요청'].includes(e.detail) && !$('#nd', p).value) $('[data-chips="nx"] [data-v="1"]', p).click();
       if (e.detail === '미팅 약속') { if (!$('#nn', p).value) $('#nn', p).value = '방문 미팅'; showVisitDays(p, c); } else $('#vz', p).hidden = true;
     });
+    $$('[data-quick]', p).forEach((b) => (b.onclick = () => {
+      const q = QUICK[+b.dataset.quick];
+      const oc = $(`[data-chips="out"] [data-v="${q.out}"]`, p);
+      if (oc && !oc.classList.contains('on')) oc.click();
+      $('#nd', p).value = q.days ? ymd(bizDays(q.days)) : '';
+      $('#nt', p).value = '10:00';
+      if (q.days) $('#nn', p).value = q.note;
+      $('#st', p).value = q.stage || (c.stage === '미접촉' ? '접촉중' : c.stage);
+      $$('[data-quick]', p).forEach((x) => (x.disabled = true));
+      $('#save', p).click();
+    }));
     $('#save', p).onclick = async () => {
       const btn = $('#save', p); btn.disabled = true;
       try {
@@ -1515,7 +1545,7 @@ async function openActivity(companyId, preset = {}) {
         must(await sb.from('companies').update(patch).eq('id', companyId));
         toast(nx ? `저장 · 다음 연락 ${fmtDT(nx.due_at)}` : '저장했습니다');
         closeSheet(); rerender();
-      } catch { btn.disabled = false; }
+      } catch { btn.disabled = false; $$('[data-quick]', p).forEach((x) => (x.disabled = false)); }
     };
   });
 }
@@ -1820,6 +1850,9 @@ async function renderSettings() {
     <div class="card"><h3>데이터 가져오기</h3>
       <div class="muted">타겟리스트 엑셀(.xlsx)을 고르면 기업이 등록됩니다. 여러 파일을 한 번에 골라도 되고, 같은 사업자번호는 하나로 합쳐집니다. 다시 가져와도 단계·담당·기록은 그대로 유지됩니다.</div>
       <input type="file" id="xf" accept=".xlsx,.xls,.csv" multiple style="margin-top:10px"><div class="progress" hidden id="pg"><div></div></div><div id="pgt" class="muted" style="margin-top:6px"></div></div>
+    <div class="card"><h3>계좌 여부 일괄 갱신</h3>
+      <div class="muted">사내 시스템에서 계좌를 대조한 엑셀(.xlsx·.csv)을 고르면 <b>사업자번호</b>로 찾아 <b>계좌 여부만</b> 바꿉니다. 회사명·담당·기록은 건드리지 않고 새 기업도 추가하지 않습니다.<br>필요한 열: 사업자번호, 계좌여부(Y·보유 / N·없음 / 확인필요). 바꾸기 전에 건수를 먼저 보여 줍니다.</div>
+      <input type="file" id="af" accept=".xlsx,.xls,.csv,.tsv" style="margin-top:10px"><div id="aft" class="muted" style="margin-top:6px"></div></div>
     <div class="card"><h3>영업일지·일괄 다운로드</h3><div class="muted">기간별로 내가 입력한 활동·성사·일정을 정리해 일지로 만들고,<br>메일로 보내거나 엑셀 한 파일로 받습니다.</div><div class="btns"><a class="btn" href="#/journal">영업일지 열기</a></div></div>
     <div class="card"><h3>사용설명서</h3><div class="muted">처음 쓰는 분을 위한 화면별 사용법과 자주 묻는 것.</div><div class="btns"><a class="btn" href="#/manual">사용설명서 열기</a><a class="btn sec" href="#/cp">전단채 추천</a></div></div>
     <div class="card"><h3>휴지통</h3><div class="muted">실수로 지운 기록·예약·성사·기업을 30일 안에 되살립니다.</div><div class="btns"><a class="btn sec" href="#/trash">휴지통 열기</a></div></div>
@@ -1843,6 +1876,7 @@ async function renderSettings() {
   if ($('#poff')) $('#poff').onclick = async () => { const s = thisSub; await sb.from('push_subs').delete().eq('endpoint', s.endpoint); await s.unsubscribe(); renderSettings(); };
   if ($('#ptest')) $('#ptest').onclick = async () => { const reg = await navigator.serviceWorker.ready; reg.showNotification('영업노트 테스트', { body: '이 기기에서 알림을 받을 수 있습니다.', icon: 'icons/icon-192.png' }); };
   $('#xf').onchange = (e) => importFiles([...e.target.files]);
+  $('#af').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) accountUpdate(f); };
   $('#tgs').onclick = () => {
     const v = ['#tg1', '#tg2', '#tg3'].map((k) => +$(k).value);
     if (v.some((x) => !(x > 0)) || v[0] >= v[1]) return toast('숫자를 확인해 주세요 (최소 < 최대)');
@@ -1949,6 +1983,88 @@ async function importFiles(files) {
     S.districts = []; S.list._stale = true;
     toast('가져오기 완료');
   } catch (err) { console.error(err); set(0, '가져오기 실패: ' + (err.message || err)); }
+}
+
+// ───────── 계좌 여부 일괄 갱신 (사업자번호 기준, 계좌 여부만) ─────────
+const BIZ_H = /사업자(등록)?번호/;
+const ACC_H = /당사계좌|계좌여부|계좌보유여부|계좌상태|대조결과|계좌/;
+function acctFromCell(v) {
+  const t = String(v ?? '').trim().replace(/\s/g, '').toUpperCase();
+  if (!t) return null;
+  if (/^(Y|O|YES|보유|있음|유)$/.test(t) || t.startsWith('계좌보유')) return '계좌보유';
+  if (/^(N|X|NO|없음|미보유|무)$/.test(t) || t.startsWith('계좌없음')) return '계좌없음';
+  if (/확인|대조|미포함|미확인/.test(t)) return '대조필요';
+  return null;
+}
+async function readSheetRows(file) {
+  const XLSX = await loadXLSX();
+  let wb;
+  if (/\.(csv|tsv)$/i.test(file.name)) {
+    const buf = await file.arrayBuffer();
+    let txt = new TextDecoder('utf-8').decode(buf);
+    if (txt.includes('\ufffd')) txt = new TextDecoder('euc-kr').decode(buf);
+    wb = XLSX.read(txt.replace(/^\ufeff/, ''), { type: 'string', FS: /\.tsv$/i.test(file.name) ? '\t' : undefined, raw: true });
+  } else wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+  const out = [];
+  for (const sn of wb.SheetNames) {
+    const rows = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: false, defval: '' });
+    const hi = rows.slice(0, 10).findIndex((r) => r.some((h) => BIZ_H.test(String(h))));
+    if (hi < 0) continue;
+    const head = rows[hi].map((h) => String(h).replace(/\s/g, ''));
+    const bi = head.findIndex((h) => BIZ_H.test(h));
+    const ai = head.findIndex((h, i) => i !== bi && ACC_H.test(h));
+    if (ai < 0) continue;
+    for (const r of rows.slice(hi + 1)) out.push({ biz: String(r[bi] ?? '').replace(/\D/g, ''), acct: acctFromCell(r[ai]), raw: String(r[ai] ?? '').trim() });
+  }
+  return out;
+}
+async function accountUpdate(file) {
+  const msg = (t) => ($('#aft').textContent = t);
+  try {
+    msg('엑셀 읽는 중…');
+    const rows = await readSheetRows(file);
+    if (!rows.length) { msg('사업자번호 열과 계좌여부 열을 찾지 못했습니다. 첫 줄(제목 줄)에 두 열 이름이 있는지 확인해 주세요.'); return; }
+    msg('기업 목록과 맞춰 보는 중…');
+    const cos = await allRows(() => sb.from('companies').select('id,name,biz_no,account_status').order('id'));
+    const byBiz = new Map(cos.filter((c) => c.biz_no && !c.biz_no.startsWith('M:')).map((c) => [c.biz_no.replace(/\D/g, ''), c]));
+    const change = new Map(), seen = new Set();
+    let same = 0, miss = 0, blank = 0;
+    for (const r of rows) {
+      if (r.biz.length !== 10) { if (r.biz || r.raw) blank++; continue; }
+      if (!r.acct) { blank++; continue; }
+      if (seen.has(r.biz)) continue; seen.add(r.biz);
+      const c = byBiz.get(r.biz);
+      if (!c) { miss++; continue; }
+      if (c.account_status === r.acct) { same++; continue; }
+      change.set(c.id, { c, to: r.acct });
+    }
+    const by = {}; for (const { c, to } of change.values()) (by[to] ||= []).push(c);
+    msg('');
+    const line = (k) => by[k] ? `<div class="list-row"><div class="t">${k}(으)로 바뀜 <b>${by[k].length.toLocaleString()}곳</b></div><div class="d">${by[k].slice(0, 5).map((c) => esc(c.name)).join(' · ')}${by[k].length > 5 ? ` 외 ${by[k].length - 5}곳` : ''}</div></div>` : '';
+    openSheet(`<h2>계좌 여부 일괄 갱신</h2><div class="sub">${esc(file.name)} · 읽은 줄 ${rows.length.toLocaleString()}</div>
+      ${change.size ? ['계좌보유', '계좌없음', '대조필요'].map(line).join('') : '<div class="muted">바꿀 곳이 없습니다.</div>'}
+      <div class="muted" style="margin-top:8px">그대로 ${same.toLocaleString()}곳 · 영업노트에 없는 사업자번호 ${miss.toLocaleString()}곳 · 계좌 값이 비었거나 못 읽은 줄 ${blank.toLocaleString()}줄</div>
+      ${by['계좌보유'] ? '<div class="muted" style="margin-top:6px">계좌보유(다른 관리자 고객)로 바뀐 곳은 콜·전단채 추천에서 빠집니다. 우리 둘이 담당하거나 성사한 곳은 그대로 추천합니다.</div>' : ''}
+      <div class="btns"><button class="btn sec" data-close>취소</button>${change.size ? `<button class="btn" id="aok">${change.size.toLocaleString()}곳 바꾸기</button>` : ''}</div>`, (p) => {
+      const ok = $('#aok', p); if (!ok) return;
+      ok.onclick = async () => {
+        ok.disabled = true;
+        try {
+          let n = 0;
+          for (const [to, list] of Object.entries(by)) {
+            const ids = list.map((c) => c.id);
+            for (let i = 0; i < ids.length; i += 300) {
+              must(await sb.from('companies').update({ account_status: to }).in('id', ids.slice(i, i + 300)));
+              n += Math.min(300, ids.length - i); ok.textContent = `${n.toLocaleString()} / ${change.size.toLocaleString()}`;
+            }
+          }
+          closeSheet(); S.list._stale = true;
+          msg(`완료: ${n.toLocaleString()}곳의 계좌 여부를 바꿨습니다.`);
+          toast('계좌 여부 갱신 완료');
+        } catch (err) { ok.disabled = false; toast('실패: ' + (err.message || err)); }
+      };
+    });
+  } catch (err) { console.error(err); msg('실패: ' + (err.message || err)); }
 }
 
 // ───────── 엑셀 라이브러리 (필요할 때만 불러옴) ─────────
