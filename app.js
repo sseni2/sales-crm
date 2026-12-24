@@ -146,7 +146,7 @@ async function route() {
   closeSheet();
   const h = location.hash || '#/today';
   const [, name, id] = h.split('/');
-  $$('#tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === (name === 'c' ? 'list' : name === 'trash' || name === 'manual' ? 'settings' : name === 'cp' ? 'today' : name)));
+  $$('#tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === (name === 'c' ? 'list' : name === 'trash' || name === 'manual' ? 'settings' : name === 'cp' || name === 'w' ? 'today' : name)));
   window.scrollTo(0, 0);
   S.rid = (S.rid || 0) + 1;
   try {
@@ -159,6 +159,7 @@ async function route() {
     else if (name === 'trash') await renderTrash();
     else if (name === 'cp') await renderCP();
     else if (name === 'manual') await renderManual();
+    else if (name === 'w') await renderWidget();
     else await renderToday();
   } catch (err) { console.error(err); view().innerHTML = `<div class="empty">불러오지 못했습니다. 네트워크를 확인해 주세요.<br><small>${esc(err.message || err)}</small></div>`; }
 }
@@ -944,6 +945,12 @@ async function renderManual() {
     </ul>
     <h3>공시 신호</h3>
     <p>매일 아침 7시·저녁 7시 반에 DART 공시를 읽어 대상 기업 것만 모읍니다. 증자·자산 매각처럼 돈이 들어오는 공시는 단기 운용 제안 기회로 표시합니다.</p>
+    <h3>오늘 숫자 (위젯)</h3>
+    <ul>
+      <li>홈 화면의 영업노트 아이콘을 길게 누르면 <b>오늘 숫자</b>가 나옵니다. 끌어서 홈 화면에 두면 한 번에 열립니다. 설정 탭에서도 열 수 있습니다.</li>
+      <li>6칸: 오늘 연락할 곳(내 예약, 지난 것 포함) · 오늘 내 전화/목표 · 7일 안 만기(보유자산+당사 상품, 금액) · 전단채 제안 대기 · 공시 신호(7일) · 이번 달 성사(건수·금액). 빨간 칸은 오늘 처리할 것이 있다는 뜻입니다.</li>
+      <li>칸을 누르면 해당 화면으로 갑니다. 열 때마다 새 숫자로 바뀝니다.</li>
+    </ul>
     <h3>계좌 여부 일괄 갱신</h3>
     <ul>
       <li>설정 탭 <b>계좌 여부 일괄 갱신</b>에서 사내 시스템으로 계좌를 대조한 엑셀(.xlsx·.csv)을 고릅니다. 사업자번호 열과 계좌여부 열(Y·보유 / N·없음 / 확인필요)만 있으면 됩니다.</li>
@@ -1041,6 +1048,38 @@ async function openDrill(spec) {
     const who = spec.u ? '' : memberBadge(spec.t === 'f' ? r.owner : r.user_id);
     return `${head}<a class="list-row" href="#/c/${c.id}"><div class="t">${del}${esc(c.name || '(삭제된 기업)')} ${c.stage ? stageBadge(c.stage) : ''} ${who}</div><div class="d">${meta}</div>${body ? `<div class="d" style="white-space:pre-wrap;color:var(--ink)">${esc(body)}</div>` : ''}</a>`;
   }).join('') : '<div class="empty">기록이 없습니다.</div>';
+}
+
+// ───────── 위젯: 매일 먼저 볼 숫자 6개 (홈 화면 바로가기 '오늘 숫자') ─────────
+async function renderWidget() {
+  const my = S.rid, t0 = sod(), now = new Date();
+  setTitle('오늘 숫자');
+  const m0 = new Date(now.getFullYear(), now.getMonth(), 1);
+  const d7 = ymd(addDays(t0, 7));
+  const [calls, fu, dl, dm, hold, cp, sigs] = await Promise.all([
+    softRows(sb.from('activities').select('id').eq('user_id', S.me.user_id).eq('kind', '전화').gte('occurred_at', t0.toISOString())),
+    softRows(sb.from('followups').select('id,due_at').eq('done', false).eq('owner', S.me.user_id).lt('due_at', addDays(t0, 1).toISOString())),
+    softRows(sb.from('deals').select('id,amount').gte('closed_on', ymd(m0)).lte('closed_on', ymd(t0))),
+    softRows(sb.from('deals').select('id,amount').gte('maturity_on', ymd(t0)).lte('maturity_on', d7)),
+    holdingsDue(), cpHome(), signalsRecent(7),
+  ]);
+  if (my !== S.rid) return;
+  const hold7 = hold.filter((h) => h.maturity_on <= d7);
+  const sum = (a) => a.reduce((x, r) => x + (+r.amount || 0), 0);
+  const over = fu.filter((f) => dayDiff(f.due_at) < 0).length;
+  const matN = hold7.length + dm.length, matAmt = sum(hold7.filter((h) => (h.currency || 'KRW') === 'KRW')) + sum(dm);
+  const sigN = new Set(sigs.map((g) => g.company_id)).size;
+  const goal = goalGet();
+  const tile = (href, big, small, label, sub, hot) => `<a class="wt${hot ? ' hot' : ''}" href="${href}"><b>${big}${small ? `<small>${small}</small>` : ''}</b><span>${label}</span>${sub ? `<em>${sub}</em>` : ''}</a>`;
+  view().innerHTML = `<div class="wgrid">
+      ${tile('#/plan', fu.length, '', '오늘 연락할 곳', over ? `지난 예약 ${over}건 포함` : '내 예약', over > 0)}
+      ${tile('#/today', calls.length, `/${goal}`, '오늘 내 전화', calls.length >= goal ? '목표 달성' : `남은 ${goal - calls.length}통`, false)}
+      ${tile('#/plan', matN, '건', '7일 안 만기', matN ? `약 ${man(matAmt)}` : '없음', matN > 0)}
+      ${tile('#/cp', cp.wait, '곳', '전단채 제안 대기', cp.latest ? esc(cp.latest.issuer || '최신 상품') : '최근 7일 상품 없음', cp.wait > 0)}
+      ${tile('#/today', sigN, '곳', '공시 신호 (7일)', '자금 유입·경영 변화 등', false)}
+      ${tile('#/deals', dl.length, '건', '이번 달 성사', dl.length ? `약 ${man(sum(dl))}` : '아직 없음', false)}
+    </div>
+    <div class="muted" style="text-align:center;margin-top:10px">${hm(now)} 기준 · 칸을 누르면 해당 화면으로 갑니다</div>`;
 }
 
 // ───────── 오늘 ─────────
@@ -1850,6 +1889,7 @@ async function renderSettings() {
     <div class="card"><h3>데이터 가져오기</h3>
       <div class="muted">타겟리스트 엑셀(.xlsx)을 고르면 기업이 등록됩니다. 여러 파일을 한 번에 골라도 되고, 같은 사업자번호는 하나로 합쳐집니다. 다시 가져와도 단계·담당·기록은 그대로 유지됩니다.</div>
       <input type="file" id="xf" accept=".xlsx,.xls,.csv" multiple style="margin-top:10px"><div class="progress" hidden id="pg"><div></div></div><div id="pgt" class="muted" style="margin-top:6px"></div></div>
+    <div class="card"><h3>오늘 숫자 (위젯)</h3><div class="muted">매일 먼저 볼 숫자 6개만 한 화면에 모았습니다. 홈 화면의 영업노트 아이콘을 <b>길게 누르면</b> '오늘 숫자'가 보이고, 그것을 끌어 홈 화면에 따로 둘 수 있습니다.</div><div class="btns"><a class="btn" href="#/w">오늘 숫자 열기</a></div></div>
     <div class="card"><h3>계좌 여부 일괄 갱신</h3>
       <div class="muted">사내 시스템에서 계좌를 대조한 엑셀(.xlsx·.csv)을 고르면 <b>사업자번호</b>로 찾아 <b>계좌 여부만</b> 바꿉니다. 회사명·담당·기록은 건드리지 않고 새 기업도 추가하지 않습니다.<br>필요한 열: 사업자번호, 계좌여부(Y·보유 / N·없음 / 확인필요). 바꾸기 전에 건수를 먼저 보여 줍니다.</div>
       <input type="file" id="af" accept=".xlsx,.xls,.csv,.tsv" style="margin-top:10px"><div id="aft" class="muted" style="margin-top:6px"></div></div>
