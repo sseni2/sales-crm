@@ -803,6 +803,64 @@ async function saveCpPaste(raw) {
   return `상품 ${items.length}건 저장, 추천 ${nMatch}곳`;
 }
 
+const cpPerm = (e) => new Error(/permission|policy|denied|0 rows|row-level/i.test(e?.message || '') ? '수정·삭제 권한이 아직 없습니다. Supabase에서 cp_edit.sql을 한 번 실행해 주세요' : (e?.message || String(e)));
+// 상품 하나 지우기: 그 글에 상품이 이것뿐이면 글째 지움(같은 글을 다시 올릴 수 있게)
+async function cpDelete(it) {
+  const rest = must(await sb.from('cp_items').select('id').eq('post_key', it.post_key).neq('id', it.id));
+  const q = rest.length ? sb.from('cp_items').delete().eq('id', it.id) : sb.from('band_posts').delete().eq('post_key', it.post_key);
+  const r = await q.select(rest.length ? 'id' : 'post_key');
+  if (r.error || !r.data?.length) throw cpPerm(r.error || { message: '0 rows' });
+}
+// 상품 고치기: 칸을 고치면 검토 대기(새 추천)만 다시 계산. 제안함·제외함은 그대로 둠
+function openCpEdit(it, ms) {
+  const f = (id, label, v, type = 'text', extra = '') => `<label>${label}<input id="${id}" type="${type}" value="${esc(v ?? '')}" ${extra}></label>`;
+  openSheet(`<h2>전단채 수정</h2>
+    <div class="sub">고치고 저장하면 검토 대기 추천을 새 조건으로 다시 계산합니다. 제안함·제외함으로 정한 곳은 그대로 둡니다.</div>
+    ${f('ei', '상품명(발행사)', it.issuer)}
+    <div class="row" style="gap:8px">${f('er', '등급', it.rating)}${f('ep', '금리(%)', it.rate, 'number', 'step="0.01" inputmode="decimal"')}</div>
+    <div class="row" style="gap:8px">${f('ea', '물량(억)', it.amount, 'number', 'step="1" inputmode="decimal"')}${f('em', '만기일', it.maturity_on, 'date')}</div>
+    <label>그 밖의 조건<textarea id="en" rows="3" style="width:100%">${esc(it.note || '')}</textarea></label>
+    <div class="btns"><button class="btn" id="es">저장</button><button class="btn sec" id="ex">닫기</button></div>`, (p) => {
+    $('#ex', p).onclick = closeSheet;
+    $('#es', p).onclick = async (ev) => {
+      const b = ev.currentTarget; b.disabled = true; b.textContent = '저장 중…';
+      try { const n = await cpSaveEdit(it, ms, p); closeSheet(); toast(`고쳤습니다. 검토 대기 추천 ${n}곳`, 3000); rerender(); }
+      catch (e) { b.disabled = false; b.textContent = '저장'; toast(e.message, 5000); }
+    };
+  });
+}
+async function cpSaveEdit(it, ms, p) {
+  const num = (v) => (v === '' || v == null ? null : +v);
+  const issuer = $('#ei', p).value.trim() || null, rating = $('#er', p).value.trim().toUpperCase() || null;
+  const rate = num($('#ep', p).value), amount = num($('#ea', p).value), maturity_on = $('#em', p).value || null, note = $('#en', p).value.trim() || null;
+  if (rate == null) throw new Error('금리를 넣어 주세요');
+  const created = new Date(it.created_at);
+  const im = (note || '').match(/발행\s*(\d{1,2})\/(\d{1,2})/);
+  let issue_on = null;
+  if (im) { const d = new Date(created.getFullYear(), +im[1] - 1, +im[2]); if (d < addDays(created, -60)) d.setFullYear(d.getFullYear() + 1); issue_on = ymd(d); }
+  const base = issue_on ? new Date(issue_on) : created;
+  const tenor_days = maturity_on ? Math.max(1, Math.round((new Date(maturity_on) - sod(base)) / 864e5)) : it.tenor_days;
+  const row = { issuer, rating, rate, amount, maturity_on, tenor_days, note };
+  const u = await sb.from('cp_items').update(row).eq('id', it.id).select('id');
+  if (u.error || !u.data?.length) throw cpPerm(u.error || { message: '0 rows' });
+  // 검토 대기만 다시 계산
+  const sig60 = new Date(Date.now() - 60 * 864e5).toISOString().slice(0, 10);
+  const [cos, hold, deals, sigs] = await Promise.all([
+    allRows(() => sb.from('companies').select(CO_COLS).not('cash', 'is', null).neq('stage', '거절').order('id')),
+    allRows(() => sb.from('holdings').select('company_id,product,currency,amount,rate,maturity_on').order('id')).catch(() => []),
+    allRows(() => sb.from('deals').select('company_id,kind,product,maturity_on').order('id')),
+    allRows(() => sb.from('signals').select('company_id,label,filed_on').eq('cat', 'inflow').gte('filed_on', sig60).not('company_id', 'is', null).order('id')).catch(() => []),
+  ]);
+  const score = makeScorer({ hold, deals, sigs, risk: await riskIds(), target: tgtGet() });
+  const direction = /사자/.test(note || '') ? '사자' : /팔자/.test(note || '') ? '팔자' : null;
+  const keep = new Set(ms.filter((m) => m.status !== 'new').map((m) => m.company_id));
+  const d = await sb.from('cp_matches').delete().eq('item_id', it.id).eq('status', 'new');
+  if (d.error) throw cpPerm(d.error);
+  const ranked = rankFor(cos, score, { ...row, issue_on, direction }).filter((m) => !keep.has(m.company_id));
+  if (ranked.length) must(await sb.from('cp_matches').insert(ranked.map((m) => ({ item_id: it.id, ...m }))));
+  return ranked.length;
+}
+
 async function renderCP() {
   const my = S.rid;
   setTitle('전단채 추천', '<a href="#/today">오늘</a>');
@@ -837,7 +895,7 @@ async function renderCP() {
     const all = (by[it.id] || []).sort((a, b) => ord[a.status] - ord[b.status] || b.score - a.score);
     const shown = S.cpAll ? all : all.filter((m) => m.status !== 'excluded');
     const bp = it.band_posts || {};
-    return `<div class="cp-item"><div class="cp-h">${esc(cpText(it))}</div>
+    return `<div class="cp-item"><div class="cp-h"><span class="grow">${esc(cpText(it))}</span><button class="linkbtn" data-cped="${it.id}">수정</button><button class="linkbtn" data-cpdel="${it.id}" style="color:#c0392b">삭제</button></div>
       <div class="muted">${esc(bp.band_name || '')}${bp.author ? ' · ' + esc(bp.author) : ''} · ${fmtDT(bp.posted_at || it.created_at)}${bp.photos?.length ? ` · 사진 ${bp.photos.length}장` : ''}</div>
       <details><summary class="muted">원문 줄 보기</summary><div class="d" style="white-space:pre-wrap">${esc(it.note || '')}</div></details>
       ${shown.length ? shown.map((m) => mRow(m, it)).join('') : `<div class="muted" style="padding:6px 8px">추천할 기업이 없습니다 (대상 규모 안에서 20점 이상인 곳 없음)</div>`}</div>`;
@@ -873,6 +931,14 @@ async function renderCP() {
     catch { openSheet(`<h2>안내 문구</h2><div class="sub">길게 눌러 복사하세요</div><textarea style="width:100%;min-height:180px">${esc(t)}</textarea>`); }
   }));
   $$('[data-cpno]').forEach((b) => (b.onclick = async () => { b.disabled = true; await setSt(b.dataset.cpno, 'excluded'); rerender(); }));
+  $$('[data-cped]').forEach((b) => (b.onclick = () => openCpEdit(items.find((i) => i.id === +b.dataset.cped), by[+b.dataset.cped] || [])));
+  $$('[data-cpdel]').forEach((b) => (b.onclick = async () => {
+    const it = items.find((i) => i.id === +b.dataset.cpdel), done = (by[it.id] || []).filter((m) => m.status === 'proposed').length;
+    if (!confirm(`'${it.issuer || '이 상품'}'을(를) 지울까요?\n추천 ${(by[it.id] || []).length}곳도 함께 지워집니다.${done ? `\n(제안함 ${done}곳의 연락 예약은 일정에 그대로 남습니다)` : ''}`)) return;
+    b.disabled = true;
+    try { await cpDelete(it); toast('지웠습니다', 2500); rerender(); }
+    catch (e) { b.disabled = false; toast(e.message, 5000); }
+  }));
   $$('[data-cpundo]').forEach((b) => (b.onclick = async () => { await setSt(b.dataset.cpundo, 'new'); toast('검토 대기로 되돌렸습니다. 넣었던 연락 예약은 일정에서 지워 주세요', 3500); rerender(); }));
 }
 
@@ -933,6 +999,7 @@ async function renderManual() {
       <li>먼저 보는 순서: ① 보유 자산 만기가 발행일 앞뒤 2주 안(재투자) ② 최근 60일 자금 유입 공시(유상증자·자산매각 등) ③ 당사 상품 만기 도래 ④ 보유 금리가 상품 금리보다 낮음 ⑤ 현금 비중. 20점 이상만 보여 주고 이유와 <b>제안 약 N억</b>(물량과 현금 20% 중 작은 쪽)을 붙입니다.</li>
       <li>추천하지 않는 곳: <b>계좌보유(다른 관리자 고객)</b>, 대조필요(계좌 확인 전), 회생 등 주의 공시, 발행사 자신, 우리가 사는 물건(사자).</li>
       <li>오늘 탭 전단채 카드에는 최신 상품과 추천 2곳이 보입니다. <b>검토 ›</b>를 누르면 전체 화면 → 회사마다 <b>전화</b>, <b>문구</b>(고객에게 보낼 조건 안내 복사), <b>제안</b>(내일 10시 연락 예약이 같이 들어감), <b>제외</b>. 잘못 누르면 <b>되돌리기</b>.</li>
+      <li>상품 이름 옆 <b>수정</b>: 상품명·등급·금리·물량·만기를 고치면 검토 대기 추천을 다시 계산합니다(제안함·제외함은 그대로). <b>삭제</b>: 상품과 추천이 함께 지워지고, 같은 글을 다시 올릴 수 있습니다.</li>
       <li>안내 문구에는 상품 조건만 들어가고 밴드 원문·기초자산은 넣지 않습니다. 보장 표현은 쓰지 말고, 실제 권유는 전화로 합니다. 내부 글을 고객에게 그대로 보내도 되는지는 사내 규정을 따릅니다.</li>
       <li>사진으로만 올린 금리표는 읽지 못합니다. 글 형식을 못 읽은 글은 화면 아래 '읽지 못한 전단채 글'에 모아 둡니다.</li>
       <li>추천은 참고용입니다. 상품 적합성과 투자자 성향 확인은 기존 절차대로 해 주세요.</li>
