@@ -160,6 +160,7 @@ async function route() {
     else if (name === 'cp') await renderCP();
     else if (name === 'manual') await renderManual();
     else if (name === 'w') await renderWidget();
+    else if (name === 'p') await renderProposal(id);
     else await renderToday();
   } catch (err) { console.error(err); view().innerHTML = `<div class="empty">불러오지 못했습니다. 네트워크를 확인해 주세요.<br><small>${esc(err.message || err)}</small></div>`; }
 }
@@ -895,7 +896,7 @@ async function renderCP() {
     const all = (by[it.id] || []).sort((a, b) => ord[a.status] - ord[b.status] || b.score - a.score);
     const shown = S.cpAll ? all : all.filter((m) => m.status !== 'excluded');
     const bp = it.band_posts || {};
-    return `<div class="cp-item"><div class="cp-h"><span class="grow">${esc(cpText(it))}</span><button class="linkbtn" data-cped="${it.id}">수정</button><button class="linkbtn" data-cpdel="${it.id}" style="color:#c0392b">삭제</button></div>
+    return `<div class="cp-item"><div class="cp-h"><span class="grow">${esc(cpText(it))}</span><a class="linkbtn" href="#/p/cp${it.id}">제안서</a><button class="linkbtn" data-cped="${it.id}">수정</button><button class="linkbtn" data-cpdel="${it.id}" style="color:#c0392b">삭제</button></div>
       <div class="muted">${esc(bp.band_name || '')}${bp.author ? ' · ' + esc(bp.author) : ''} · ${fmtDT(bp.posted_at || it.created_at)}${bp.photos?.length ? ` · 사진 ${bp.photos.length}장` : ''}</div>
       <details><summary class="muted">원문 줄 보기</summary><div class="d" style="white-space:pre-wrap">${esc(it.note || '')}</div></details>
       ${shown.length ? shown.map((m) => mRow(m, it)).join('') : `<div class="muted" style="padding:6px 8px">추천할 기업이 없습니다 (대상 규모 안에서 20점 이상인 곳 없음)</div>`}</div>`;
@@ -1012,6 +1013,13 @@ async function renderManual() {
     </ul>
     <h3>공시 신호</h3>
     <p>매일 아침 7시·저녁 7시 반에 DART 공시를 읽어 대상 기업 것만 모읍니다. 증자·자산 매각처럼 돈이 들어오는 공시는 단기 운용 제안 기회로 표시합니다.</p>
+    <h3>제안서</h3>
+    <ul>
+      <li>아래 <b>제안서</b> 탭: 법인 금리제안서(상품 전체 금리표), 상품별 제안서 12종(RP·MMT·MMW·법인 MMF·MMDA 신탁·정기예금신탁·전단채·원화채권·외화 RP·외화 정기예금신탁·외화 스왑신탁·외화채권), 최근 전단채별 제안서가 있습니다.</li>
+      <li>금리는 매주 기업DB와 함께 주시는 내부 금리자료로 Claude가 갱신합니다. 기준일이 제안서 위에 찍힙니다.</li>
+      <li>받는 곳(회사명)을 넣으면 '귀중'으로 들어갑니다. <b>PDF 저장 · 인쇄</b>는 휴대폰 인쇄 화면에서 'PDF로 저장'을 고르면 파일이 됩니다. <b>글로 보내기</b>는 카톡·문자로 금리 안내 글을 보냅니다.</li>
+      <li>상품별 제안서의 금리 줄을 누르면 그 금리로 예상 이자(세전, 가정 계산)가 바뀝니다.</li>
+    </ul>
     <h3>오늘 숫자 (위젯)</h3>
     <ul>
       <li>홈 화면의 영업노트 아이콘을 길게 누르면 <b>오늘 숫자</b>가 나옵니다. 끌어서 홈 화면에 두면 한 번에 열립니다. 설정 탭에서도 열 수 있습니다.</li>
@@ -1115,6 +1123,135 @@ async function openDrill(spec) {
     const who = spec.u ? '' : memberBadge(spec.t === 'f' ? r.owner : r.user_id);
     return `${head}<a class="list-row" href="#/c/${c.id}"><div class="t">${del}${esc(c.name || '(삭제된 기업)')} ${c.stage ? stageBadge(c.stage) : ''} ${who}</div><div class="d">${meta}</div>${body ? `<div class="d" style="white-space:pre-wrap;color:var(--ink)">${esc(body)}</div>` : ''}</a>`;
   }).join('') : '<div class="empty">기록이 없습니다.</div>';
+}
+
+// ───────── 제안서 (법인금리제안서 · 상품별 · 전단채별) ─────────
+// 금리는 rate_sheet 표(매주 내부 금리자료를 Claude가 넣음). 상품 설명은 일반 구조만 — 세부 조건은 상품설명서 기준
+const NOGUAR = '원금과 수익이 보장되지 않는 실적배당 상품이며, 예금자보호 대상이 아닙니다.';
+const PRODS = [
+  { k: 'RP', n: 'RP (환매조건부채권)', what: '증권회사가 보유 채권을 담보로, 정해진 기간 뒤 되사는 조건으로 파는 상품입니다.', pts: ['수시형과 약정형(기간 확정) 중 선택', '담보 채권이 제공되는 구조', '단기 여유자금 운용'], warn: '예금자보호 대상이 아닙니다. 약정형은 중도 해지 시 약정 금리보다 낮은 금리가 적용될 수 있습니다.' },
+  { k: 'MMT', n: 'MMT (수시입출금식 특정금전신탁)', what: '고객이 지정한 콜론·RP·예금 등 단기 자산에 운용하는 신탁입니다.', pts: ['수시 입출금', '운용 대상을 고객이 지정', '실적배당'], warn: NOGUAR },
+  { k: 'MMW', n: 'MMW (단기 운용 랩어카운트)', what: '증권회사가 일임 받아 한국증권금융 예치 등 단기 자산에 운용하는 랩어카운트입니다(운용 대상은 상품별 상이).', pts: ['수시 입출금', '운용은 증권회사가 일임 수행', '실적배당'], warn: NOGUAR },
+  { k: 'MMF', n: '법인 MMF', what: '만기가 짧은 채권·기업어음·예금 등에 나눠 투자하는 단기금융펀드입니다.', pts: ['분산 투자', '실적배당', '환매 시점은 집합투자규약 기준'], warn: NOGUAR },
+  { k: 'MMDA', n: 'MMDA 신탁', what: '신탁재산을 은행 수시입출식 예금(MMDA)에 예치하는 신탁입니다.', pts: ['수시 입출금', '예치 은행 지정', '실적배당'], warn: NOGUAR },
+  { k: 'TD', n: '정기예금신탁', what: '신탁재산을 은행 정기예금에 예치하는 신탁입니다.', pts: ['기간 확정형', '예치 은행·기간 지정', '중도 해지 조건은 상품별 상이'], warn: NOGUAR },
+  { k: 'CP', n: '전단채 · CP', what: '기업이 단기 자금을 조달하려고 발행하는 전자단기사채·기업어음입니다.', pts: ['만기 보유 시 기간·금리 확정', '신용등급으로 발행사 위험 확인', '자금 일정에 맞춰 만기 선택'], warn: '발행사 신용위험이 있으며 예금자보호 대상이 아닙니다. 만기 전 매도는 시장 상황에 따라 어렵거나 손실이 날 수 있습니다.' },
+  { k: 'KRWB', n: '원화채권', what: '국채·통안채·은행채·회사채 등 원화로 발행된 채권입니다.', pts: ['만기 보유 시 확정 수익', '이자 지급 주기는 채권별 상이', '만기 전 시장 가격으로 매도 가능'], warn: '금리 변동에 따라 매도 가격이 달라지고 발행사 신용위험이 있습니다. 예금자보호 대상이 아닙니다.' },
+  { k: 'FXRP', n: '외화 RP', what: '외화(주로 미국 달러) 자금을 RP로 운용하는 상품입니다.', pts: ['외화 그대로 운용', '수시형·약정형', '수출입 기업의 외화 대기자금 운용'], warn: '예금자보호 대상이 아니며, 원화로 바꿀 때 환율 변동의 영향을 받습니다.' },
+  { k: 'FXTD', n: '외화 정기예금신탁', what: '신탁재산을 은행 외화정기예금에 예치하는 신탁입니다.', pts: ['외화 그대로 운용', '기간 확정형', '예치 은행·기간 지정'], warn: NOGUAR + ' 원화로 바꿀 때 환율 변동의 영향을 받습니다.' },
+  { k: 'FXSWAP', n: '외화 스왑신탁', what: '원화를 외화로 바꿔 외화예금에 넣고, 만기 환율을 선물환으로 미리 정해 원화 기준 수익을 정하는 구조의 신탁입니다.', pts: ['원화 기준 수익을 미리 정하는 구조', '기간 확정형', '스왑 포인트에 따라 수익률 달라짐'], warn: NOGUAR + ' 중도 해지 시 선물환 정산으로 손실이 날 수 있습니다.' },
+  { k: 'FXB', n: '외화채권', what: '미국 국채 등 외화로 발행된 채권입니다.', pts: ['외화 이자 수취', '만기 보유 시 외화 기준 확정 수익', '만기 전 시장 가격으로 매도 가능'], warn: '금리·환율 변동과 발행사 신용위험이 있으며 예금자보호 대상이 아닙니다.' },
+];
+const PROD = Object.fromEntries(PRODS.map((x) => [x.k, x]));
+const pctTxt = (r) => (r == null || r === '' ? '-' : isNaN(+r) ? esc(String(r)) : `${(+r).toFixed(2)}%`);
+const DOC_FOOT = '본 자료는 상품 이해를 돕기 위한 안내입니다. 금리는 기준일 현재 세전 제시 금리이며 매일 바뀔 수 있습니다. 가입 전 상품설명서와 약관을 꼭 확인해 주세요.';
+const toName = () => S.pto || '';
+
+async function renderProposal(id) {
+  const my = S.rid;
+  const r = await sb.from('rate_sheet').select('product,as_of,rows,note');
+  if (my !== S.rid) return;
+  if (r.error) {
+    setTitle('제안서');
+    view().innerHTML = `<div class="card"><h3>제안서 준비 중</h3><div class="muted">Supabase에서 <b>supabase/rate_sheet.sql</b>을 한 번 실행하면 열립니다.</div></div>`;
+    return;
+  }
+  const rates = Object.fromEntries((r.data || []).map((x) => [x.product, x]));
+  const asOf = (r.data || []).map((x) => x.as_of).filter(Boolean).sort().pop();
+  if (!id) return proposalHome(rates, asOf);
+  if (/^cp\d+$/.test(id)) {
+    const it = must(await sb.from('cp_items').select('id,issuer,rating,rate,amount,maturity_on,tenor_days,note,created_at').eq('id', +id.slice(2)))[0];
+    if (!it) { view().innerHTML = '<div class="empty">지워진 전단채입니다.</div>'; return; }
+    return proposalDoc('전단채 제안서', cpDocBody(it), cpPitch(it));
+  }
+  if (id === 'all') return proposalDoc('법인 자금운용 금리제안서', allDocBody(rates, asOf), allShare(rates, asOf));
+  const pd = PROD[id];
+  if (!pd) { location.hash = '#/p'; return; }
+  return proposalDoc(`${pd.n} 제안서`, prodDocBody(pd, rates[id]), prodShare(pd, rates[id]), rates[id]);
+}
+
+function proposalHome(rates, asOf) {
+  setTitle('제안서');
+  const has = (k) => (rates[k]?.rows || []).length > 0;
+  const n = PRODS.filter((x) => has(x.k)).length;
+  view().innerHTML = `<div class="card"><h3>법인 금리제안서<span class="cnt">${asOf ? `${fmtD(asOf)} 기준` : '금리 입력 전'}</span></h3>
+      <div class="muted">상품 ${n}/${PRODS.length}종 금리 반영. 매주 내부 금리자료로 갱신합니다.</div>
+      <div class="btns"><a class="btn" href="#/p/all">금리제안서 열기</a></div></div>
+    <div class="card"><h3>상품별 제안서</h3><div class="pgrid">
+      ${PRODS.map((x) => `<a class="pchip${has(x.k) ? '' : ' off'}" href="#/p/${x.k}">${esc(x.n.replace(/ \(.*\)$/, ''))}<small>${has(x.k) ? pctTxt(rates[x.k].rows[0].rate) + (rates[x.k].rows.length > 1 ? ' 외' : '') : '금리 없음'}</small></a>`).join('')}
+    </div></div>
+    <div class="card"><h3>전단채 제안서<span class="cnt">최근 14일</span></h3><div id="pcp" class="muted">불러오는 중…</div></div>`;
+  const since = new Date(Date.now() - 14 * 864e5).toISOString();
+  softRows(sb.from('cp_items').select('id,issuer,rating,rate,amount,maturity_on,tenor_days,note,created_at').gte('created_at', since).order('created_at', { ascending: false }).limit(20)).then((its) => {
+    const el = $('#pcp'); if (!el) return;
+    el.outerHTML = its.length ? `<div class="rows">${its.map((it) => `<a class="list-row" href="#/p/cp${it.id}"><div class="t">${esc(cpText(it))}</div></a>`).join('')}</div>`
+      : '<div class="muted">최근 14일 동안 올린 전단채가 없습니다.</div>';
+  });
+}
+
+const docHead = (title, asOf, lb = '금리 기준일') => `<div class="doc-h"><div><div class="doc-t">${esc(title)}</div><div class="doc-s">${asOf ? `${lb} ${fmtD(asOf)}` : ''}</div></div><div class="doc-firm">SK증권</div></div>
+  <div class="doc-to">${toName() ? `<b>${esc(toName())}</b> 귀중` : ''}</div>`;
+const docTail = () => `<div class="doc-foot">${DOC_FOOT}</div><div class="doc-from">SK증권 · 담당 ${esc(S.me?.name || '')}</div>`;
+const rateTable = (rows, sim) => (rows?.length ? `<table class="doc-tb"><thead><tr><th>구분</th><th>금리(연, 세전)</th><th>비고</th></tr></thead><tbody>
+  ${rows.map((x, i) => `<tr${sim ? ` data-ri="${i}"` : ''}><td>${esc(x.label || '')}</td><td class="r">${pctTxt(x.rate)}</td><td>${esc(x.note || '')}</td></tr>`).join('')}</tbody></table>`
+  : '<div class="muted">이번 주 금리 반영 전입니다. 금리는 담당자에게 문의해 주세요.</div>');
+
+function allDocBody(rates, asOf) {
+  const list = PRODS.filter((x) => (rates[x.k]?.rows || []).length);
+  return docHead('법인 자금운용 금리제안서', asOf) + (list.length ? `<table class="doc-tb"><thead><tr><th>상품</th><th>구분</th><th>금리(연, 세전)</th></tr></thead><tbody>
+    ${list.map((x) => rates[x.k].rows.map((rw, i) => `<tr>${i ? '' : `<td rowspan="${rates[x.k].rows.length}"><b>${esc(x.n.replace(/ \(.*\)$/, ''))}</b></td>`}<td>${esc(rw.label || '')}${rw.note ? `<br><small>${esc(rw.note)}</small>` : ''}</td><td class="r">${pctTxt(rw.rate)}</td></tr>`).join('')).join('')}
+    </tbody></table>` : '<div class="muted">이번 주 금리 반영 전입니다.</div>') + docTail();
+}
+const allShare = (rates, asOf) => [`[법인 자금운용 금리 안내]${asOf ? ` ${fmtD(asOf)} 기준` : ''}`,
+  ...PRODS.filter((x) => (rates[x.k]?.rows || []).length).map((x) => `- ${x.n.replace(/ \(.*\)$/, '')}: ${rates[x.k].rows.map((rw) => `${rw.label} ${pctTxt(rw.rate)}`).join(', ')}`),
+  '세전 기준, 금리는 매일 바뀔 수 있습니다.', `SK증권 ${S.me?.name || ''}`].join('\n');
+
+function prodDocBody(pd, rt) {
+  return docHead(`${pd.n} 제안서`, rt?.as_of) + `<div class="doc-sec"><h4>상품 개요</h4><p>${esc(pd.what)}</p></div>
+    <div class="doc-sec"><h4>제시 금리</h4>${rateTable(rt?.rows, true)}${rt?.note ? `<p class="muted">${esc(rt.note)}</p>` : ''}</div>
+    <div class="doc-sec"><h4>특징</h4><ul>${pd.pts.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>
+    ${(rt?.rows || []).some((x) => !isNaN(+x.rate)) ? `<div class="doc-sec"><h4>예상 이자 (가정 계산, 세전)</h4><div class="noprint row" style="gap:8px;margin-bottom:6px"><label>금액(억)<input id="sa" type="number" inputmode="decimal" value="10"></label><label>기간(일)<input id="sd" type="number" inputmode="numeric" value="30"></label></div><p id="sim"></p></div>` : ''}
+    <div class="doc-sec"><h4>유의사항</h4><p>${esc(pd.warn)}</p></div>` + docTail();
+}
+const prodShare = (pd, rt) => [`[${pd.n} 안내]${rt?.as_of ? ` ${fmtD(rt.as_of)} 기준` : ''}`, pd.what,
+  ...(rt?.rows || []).map((rw) => `- ${rw.label}: 연 ${pctTxt(rw.rate)}${rw.note ? ` (${rw.note})` : ''}`), pd.warn, `SK증권 ${S.me?.name || ''}`].join('\n');
+
+function cpDocBody(it) {
+  const kind = (it.note || '').match(/^(ABSTB|ABCP|STB|CP)\b/)?.[1], iss = (it.note || '').match(/발행 (\d{1,2}\/\d{1,2})/)?.[1];
+  const row = (k, v) => (v ? `<tr><th>${k}</th><td>${v}</td></tr>` : '');
+  return docHead('전단채 제안서', ymd(new Date()), '작성일') + `<div class="doc-sec"><table class="doc-tb kv">
+    ${row('상품', esc(it.issuer || '전자단기사채') + (kind ? ` (${kind})` : ''))}${row('신용등급', esc(it.rating || ''))}
+    ${row('금리', it.rate != null ? `연 ${(+it.rate).toFixed(2)}% (세전, 발행 조건 기준)` : '')}
+    ${row('기간', [iss ? `${iss} 발행` : '', it.maturity_on ? `${fmtD(it.maturity_on)} 만기` : '', it.tenor_days ? `${it.tenor_days}일` : ''].filter(Boolean).join(' · '))}
+    ${row('물량', it.amount ? `${eok(it.amount)} 한정, 소진 시 마감` : '')}</table></div>
+    <div class="doc-sec"><h4>상품 개요</h4><p>${esc(PROD.CP.what)}</p></div>
+    <div class="doc-sec"><h4>유의사항</h4><p>${esc(PROD.CP.warn)}</p></div>` + docTail();
+}
+
+function proposalDoc(title, body, share, rt) {
+  setTitle(title.length > 14 ? '제안서' : title, '<a href="#/p">목록</a>');
+  view().innerHTML = `<div class="card noprint"><label>받는 곳(회사명, 비우면 안 넣음)<input id="pto" value="${esc(toName())}" placeholder="예: OO산업"></label>
+      <div class="btns"><button class="btn" id="pprint">PDF 저장 · 인쇄</button><button class="btn sec" id="pshare">글로 보내기</button></div></div>
+    <div class="doc">${body}</div>`;
+  $('#pto').onchange = (e) => { S.pto = e.target.value.trim(); rerender(); };
+  $('#pprint').onclick = () => window.print();
+  $('#pshare').onclick = async () => {
+    try { if (navigator.share) await navigator.share({ title, text: share }); else { await navigator.clipboard.writeText(share); toast('안내 글을 복사했습니다', 2500); } }
+    catch { /* 취소 */ }
+  };
+  const sa = $('#sa');
+  if (sa && rt) {
+    const rows = rt.rows.filter((x) => !isNaN(+x.rate));
+    let pick = rows[0];
+    const days = (lb) => { const m = String(lb || '').match(/(\d+)\s*(일|개월|년)/); return m ? +m[1] * (m[2] === '개월' ? 30 : m[2] === '년' ? 365 : 1) : null; };
+    const calc = () => {
+      const amt = +sa.value || 0, d = +$('#sd').value || 0, v = amt * 1e8 * (+pick.rate / 100) * d / 365;
+      $('#sim').innerHTML = `${esc(pick.label)} 연 ${pctTxt(pick.rate)} · ${amt.toLocaleString()}억 · ${d}일 → <b>약 ${Math.round(v / 1e4).toLocaleString()}만원</b> (세전, 단리 일할 계산 가정. 실제 이자와 다를 수 있습니다)`;
+    };
+    $$('[data-ri]').forEach((tr) => (tr.onclick = () => { const x = rt.rows[+tr.dataset.ri]; if (isNaN(+x.rate)) return; pick = x; const d = days(x.label); if (d) $('#sd').value = d; $$('[data-ri]').forEach((t) => t.classList.toggle('on', t === tr)); calc(); }));
+    const d0 = days(pick.label); if (d0) $('#sd').value = d0;
+    sa.oninput = calc; $('#sd').oninput = calc; calc();
+  }
 }
 
 // ───────── 위젯: 매일 먼저 볼 숫자 6개 (홈 화면 바로가기 '오늘 숫자') ─────────
