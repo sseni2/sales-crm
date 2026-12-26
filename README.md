@@ -83,7 +83,7 @@
 |---|---|
 | 앱 화면 | GitHub Pages (이 저장소의 정적 파일, 데이터는 들어 있지 않음) |
 | 데이터·로그인 | Supabase (Postgres, 팀원 2명만 접근하도록 행 단위 보안 적용) |
-| 푸시 알림 | GitHub Actions 예약 실행 (`.github/workflows/notify.yml`, 하루 2번) |
+| 푸시 알림 | GitHub Actions 예약 실행 (`.github/workflows/notify.yml`, 알림은 하루 2번. 늦게 도착할 것에 대비해 실행은 여러 번) |
 
 먼저 가입한 2명만 팀원이 되며, 그 뒤에 가입한 계정은 데이터를 볼 수 없습니다.
 

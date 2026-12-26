@@ -1,7 +1,10 @@
 name: 알림 발송
 on:
   schedule:
-    # GitHub 예약 실행은 늦게 시작되는 일이 잦아 시각마다 두 번 걸어 두고, 먼저 도착한 실행만 보냅니다(중복 발송 방지).
+    # GitHub 예약 실행은 3~7시간씩 늦게 시작되거나 빠지는 일이 잦습니다. 그래서 미리 여러 번 걸어 두고,
+    # 일찍 도착한 실행은 08:23·17:53까지 기다렸다가 보냅니다. 같은 알림은 하루 한 번만 갑니다(notify.mjs).
+    - cron: '37 17-21 * * *'  # 02:37~06:37 (한국시간) 매시 — 아침 알림용
+    - cron: '37 0-7 * * *'    # 09:37~16:37 (한국시간) 매시 — 저녁 알림용
     - cron: '23 23 * * *'  # 08:23 (한국시간) — 오늘 연락할 곳·만기 (월요일은 계좌 여부 업데이트 알림 추가)
     - cron: '43 23 * * *'  # 08:43 (한국시간) — 위 실행이 늦을 때 대비
     - cron: '53 8 * * *'   # 17:53 (한국시간) — 내일 연락할 곳
@@ -14,11 +17,23 @@ on:
 permissions:
   contents: read
   actions: write
+# 기다리는 실행이 겹쳐 두 번 보내지 않도록 예약 실행은 한 번에 하나만. 손으로 누른 실행은 따로 바로 돕니다.
+concurrency:
+  group: notify-${{ github.event_name }}
+  cancel-in-progress: false
 jobs:
   notify:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 255
     steps:
+      - name: 보낼 시각까지 기다리기 (4시간 안쪽일 때만)
+        if: github.event_name == 'schedule'
+        run: |
+          now=$(( $(TZ=Asia/Seoul date +%-H) * 60 + $(TZ=Asia/Seoul date +%-M) ))
+          for at in 503 1073; do   # 08:23, 17:53
+            left=$(( at - now ))
+            if [ "$left" -gt 0 ] && [ "$left" -le 240 ]; then echo "${left}분 기다립니다."; sleep "$(( left * 60 ))"; break; fi
+          done
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
