@@ -258,7 +258,7 @@ details.fold>summary span{color:var(--sub);font-size:13px;font-weight:400}
 .doc-tb thead th{background:#eef2f8;color:#1f3864}
 .doc-tb td.r{text-align:right;font-weight:700;white-space:nowrap}
 .doc-tb.dkv{display:table;table-layout:fixed}
-.doc-tb.dkv th{width:30%;background:#f6f8fb;white-space:nowrap;word-break:keep-all}
+.doc-tb.dkv th{width:30%;background:#f6f8fb;word-break:keep-all}
 .doc-tb.dkv td{word-break:keep-all;overflow-wrap:anywhere}
 .doc-tb tr[data-ri]{cursor:pointer}
 .doc-tb tr.on td{background:#fff6e0}
@@ -277,3 +277,4 @@ details.fold>summary span{color:var(--sub);font-size:13px;font-weight:400}
 .doc-tb.wide{font-size:12.5px}
 .doc-tb.wide th,.doc-tb.wide td{padding:6px 4px}
 .doc-sec{overflow-x:auto}
+.doc-tb.wide td:first-child{min-width:6.5em;word-break:keep-all}

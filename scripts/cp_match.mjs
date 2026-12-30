@@ -44,7 +44,7 @@ export function makeScorer({ hold = [], deals = [], sigs = [], risk = [], now = 
 
   // 점수가 높을수록 먼저 제안. 이유 문장은 앱에 그대로 보입니다.
   return function score(c, it) {
-    if (it.issuer && norm(c.name).includes(norm(it.issuer))) return null; // 발행사 자신
+    if (it.issuer && norm(it.issuer).length >= 2 && norm(c.name).includes(norm(it.issuer))) return null; // 발행사 자신
     if (riskSet.has(c.id)) return null; // 회생·부도 등 주의 공시
     const ours = isOurs(c, dealCos);
     if (!eligible(c, { ours, mode: 'cp', target })) return null;
@@ -70,8 +70,9 @@ export function makeScorer({ hold = [], deals = [], sigs = [], risk = [], now = 
     // 4) 보유 금리가 상품 금리보다 낮음 → 갈아타기
     const low = hs.filter((h) => h.rate != null && (h.currency || 'KRW') === 'KRW' && +h.rate < it.rate).sort((a, b) => a.rate - b.rate)[0];
     if (low) { s += 10; why.push(`보유 금리 ${+low.rate}% < ${it.rate}%`); }
-    if (dl.some((d) => CP_PROD.test(d.product || ''))) { s += 15; why.push('전단채·CP 가입 이력'); }
-    else if (hs.some((h) => CP_PROD.test(h.product || ''))) { s += 10; why.push('타사 전단채·CP 보유'); }
+    const PR = it.prodRe || CP_PROD, PN = it.prodName || '전단채·CP'; // 회사채 추천은 prodRe·prodName을 넘김
+    if (dl.some((d) => PR.test(d.product || ''))) { s += 15; why.push(`${PN} 가입 이력`); }
+    else if (hs.some((h) => PR.test(h.product || ''))) { s += 10; why.push(`타사 ${PN} 보유`); }
     // 5) 여유 자금 성격: 당사 등급 · 현금 비중 · 연락 가능성
     s += { A: 15, B: 8 }[c.grade] || 0;
     if (assets && cash / assets >= 0.5) { s += 10; why.push(`현금 비중 ${Math.round(cash / assets * 100)}%`); }

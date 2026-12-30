@@ -3,6 +3,9 @@ import { renderJournal } from './journal.js';
 import { AI_PROMPT } from './prompt.js';
 import { parseCP, cleanBand, CP_RE } from './scripts/cp_parse.mjs';
 import { makeScorer, rankFor, itemRow, CO_COLS, TARGET, eligible } from './scripts/cp_match.mjs';
+import { parseBondSheet, issuerKey, ourUnderwriter } from './scripts/bond_parse.mjs';
+// 12/30 사용자: 전단채는 당분간 쓰지 않음 → 화면 입구만 숨기고 코드는 남겨 둠(다시 쓰면 true)
+const CP_ON = false;
 
 // 공유로 들어온 글(지원하는 앱에서만). 주소에서 지우고 전단채 화면에서 엽니다.
 let sharedText = (() => {
@@ -146,7 +149,7 @@ async function route() {
   closeSheet();
   const h = location.hash || '#/today';
   const [, name, id] = h.split('/');
-  $$('#tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === (name === 'c' ? 'list' : name === 'trash' || name === 'manual' ? 'settings' : name === 'cp' || name === 'w' ? 'today' : name)));
+  $$('#tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === (name === 'c' ? 'list' : name === 'trash' || name === 'manual' ? 'settings' : name === 'cp' || name === 'bd' || name === 'w' ? 'today' : name)));
   window.scrollTo(0, 0);
   S.rid = (S.rid || 0) + 1;
   try {
@@ -158,6 +161,7 @@ async function route() {
     else if (name === 'journal') await renderJournal(jctx());
     else if (name === 'trash') await renderTrash();
     else if (name === 'cp') await renderCP();
+    else if (name === 'bd') await renderBond();
     else if (name === 'manual') await renderManual();
     else if (name === 'w') await renderWidget();
     else if (name === 'p') await renderProposal(id);
@@ -730,6 +734,7 @@ const cpPitch = (it) => {
     '원금과 수익이 보장되지 않는 상품이며, 자세한 조건과 위험은 통화로 설명드리겠습니다.'].filter(Boolean).join('\n');
 };
 async function cpHome() {
+  if (!CP_ON) return bondHome();
   const since = new Date(Date.now() - 7 * 864e5).toISOString();
   const items = await softRows(sb.from('cp_items').select('id,issuer,rating,rate,amount,maturity_on,tenor_days,note,created_at').gte('created_at', since).order('created_at', { ascending: false }).order('idx').limit(40));
   if (!items.length) return { items: [], wait: 0, top: [] };
@@ -988,7 +993,18 @@ async function renderManual() {
         접촉 기록·고객 카드·보유자산·할 일(연락 예약)이 한 번에 들어갑니다.</li>
     </ol>
     <p class="muted">녹취 파일은 휴대폰 안에서만 읽고 영업노트 서버에 올리지 않습니다. 계좌번호·주민번호는 저장하지 마세요.</p>
-    <h3>전단채 추천 (밴드)</h3>
+    <h3>회사채 추천</h3>
+    <ul>
+      <li>사내 '채권 발행예정 정보' 엑셀을 <b>오늘 탭 → 회사채 추천</b>(또는 제안서 탭 '회사채 발행예정' → 엑셀 올리기)에서 고릅니다. 두 분 모두 올릴 수 있습니다.</li>
+      <li>올리기 전에 읽은 내용(발행회사·등급·발행일·만기·발행금액·민평)을 표로 보여 줍니다. 엑셀과 같은지 보고 [반영하기]를 누르세요. 숫자는 엑셀 원문 그대로 저장합니다.</li>
+      <li>새 엑셀을 올리면 같은 건은 고치고, 새 엑셀에 없는 건은 지웁니다. 발행일이 지난 건은 추천하지 않습니다.</li>
+      <li>추천 대상은 전단채와 같은 규칙입니다: 계좌보유(다른 관리자 고객) 제외, 현금성자산 50~500억·총자산 5,000억 이하, 주의 공시 제외. 우리 둘이 담당·성사한 곳은 예외로 넣습니다.</li>
+      <li>추천 줄의 [제안서]는 그 기업의 DART 공시·재무와 회사채 조건을 한 장으로 보여 줍니다. 운용 가정 금액·예상 이자는 예시입니다.</li>
+      <li>당사가 대표주관·인수단에 든 건은 빨간 글씨로 표시합니다(자료 각주: 인수단 해당 트랜치 수요예측 참여 불가).</li>
+      <li>요일이 자료 기준일과 다른 해와 맞는 줄(옛 자료가 섞였을 수 있음)은 ⚠로 알려 드립니다.</li>
+    </ul>
+    <h3>전단채 추천 (밴드) — 12/30부터 보류</h3>
+    <p class="muted">당분간 쓰지 않아 오늘 탭·제안서 탭에서 숨겼습니다. 다시 쓰실 때 말씀해 주시면 켭니다.</p>
     <ul>
       <li><b>지금 쓰는 방법</b>: 밴드 앱에서 전단채 글을 길게 눌러 <b>본문 복사</b> → 영업노트 오늘 탭 <b>복사한 밴드 글 올리기</b> → 읽은 상품 확인 → <b>저장하고 추천 받기</b>. 처음 한 번은 휴대폰이 '붙여넣기 허용'을 물어봅니다. 허용하지 않으면 빈 칸이 열리니 길게 눌러 붙여넣으면 됩니다.</li>
       <li>밴드의 '공유'는 밴드 안 메뉴라 영업노트가 나오지 않습니다. 복사로 씁니다.</li>
@@ -1168,6 +1184,34 @@ async function renderProposal(id) {
   const bonds = all.filter((x) => x.product.startsWith('B:')).sort((a, b) => String(b.as_of || '').localeCompare(String(a.as_of || '')));
   const asOf = Object.values(rates).map((x) => x.as_of).filter(Boolean).sort().pop();
   if (!id) return proposalHome(rates, asOf, bonds);
+  const bdm = id.match(/^bd(\d+)(?:-(\d+))?$/);
+  if (bdm) {
+    const b = (await sb.from('bond_items').select(BOND_COLS).eq('id', +bdm[1])).data?.[0];
+    if (my !== S.rid) return;
+    if (!b) { view().innerHTML = '<div class="empty">지워진 회사채 건입니다. 새 엑셀에 없으면 지워집니다.</div>'; return; }
+    const warnBox = () => (ourUnderwriter(b.managers) || b.warn ? `<div class="card noprint" style="border:1px solid #f3c4bf"><div class="muted" style="color:#b42318">${ourUnderwriter(b.managers) ? '⚠ 당사가 대표주관·인수단에 든 건입니다. 자료 각주상 인수단 해당 트랜치는 수요예측 참여가 불가합니다.' : ''}${b.warn ? `<br>⚠ ${esc(b.warn)}` : ''}${bondPast(b) ? '<br>발행일이 지난 건입니다.' : ''}</div></div>` : (bondPast(b) ? '<div class="card noprint"><div class="muted">발행일이 지난 건입니다.</div></div>' : ''));
+    if (!bdm[2]) {
+      const ms = await softRows(sb.from('bond_matches').select('company_id,score,reasons,status,companies(name)').eq('item_id', b.id).neq('status', 'excluded').order('score', { ascending: false }));
+      if (my !== S.rid) return;
+      showSheet('회사채', bondSheet(b));
+      view().insertAdjacentHTML('afterbegin', warnBox());
+      if (ms.length) view().insertAdjacentHTML('beforeend', `<div class="card noprint"><h3>고객사별 제안서<span class="cnt">추천 ${ms.length}곳 · 공시 연결</span></h3><div class="rows">${ms.map((m) => `<a class="list-row" href="#/p/bd${b.id}-${m.company_id}"><div class="t">${esc(m.companies?.name || '')}${m.status === 'proposed' ? ' <span class="badge hk">제안함</span>' : ''}</div><div class="d">${esc(m.reasons || '')}</div></a>`).join('')}</div></div>`);
+      return;
+    }
+    const cid = +bdm[2];
+    const since = ymd(new Date(Date.now() - 180 * 864e5));
+    const [co, sg, mt] = await Promise.all([
+      sb.from('companies').select('id,name,industry,district,cash,assets,equity,revenue,op_income,net_income,fiscal,report,fin_hist').eq('id', cid).then((r) => must(r)[0]),
+      softRows(sb.from('signals').select('filed_on,title,cat,label,hint,rcp_no').eq('company_id', cid).gte('filed_on', since).in('cat', ['inflow', 'outflow', 'finance']).order('filed_on', { ascending: false }).limit(5)),
+      softRows(sb.from('bond_matches').select('reasons').eq('item_id', b.id).eq('company_id', cid)),
+    ]);
+    if (my !== S.rid) return;
+    if (!co) { view().innerHTML = '<div class="empty">지워진 기업입니다.</div>'; return; }
+    showSheet('고객사 제안서', bondCoSheet(b, co, sg, mt[0]?.reasons || ''));
+    view().insertAdjacentHTML('afterbegin', warnBox());
+    view().insertAdjacentHTML('beforeend', `<div class="card noprint"><div class="btns"><a class="btn sec" href="#/p/bd${b.id}">회사채 화면</a><a class="btn sec" href="#/c/${co.id}">기업 화면</a></div></div>`);
+    return;
+  }
   const cpm = id.match(/^cp(\d+)(?:-(\d+))?$/);
   if (cpm) {
     const it = must(await sb.from('cp_items').select('id,issuer,rating,rate,amount,maturity_on,tenor_days,note,created_at').eq('id', +cpm[1]))[0];
@@ -1220,9 +1264,17 @@ function proposalHome(rates, asOf, bonds) {
       const d = b.rows[0] || {};
       return `<a class="list-row" href="#/p/${b.product}"><div class="t">${esc(d.title || '')}</div><div class="d">${esc(d.sub || '')}${b.as_of ? ` · ${fmtD(b.as_of)} 자료` : ''}</div></a>`;
     }).join('')}</div></div>`).join('')}
-    <div class="card"><h3>전단채<span class="cnt">최근 14일</span></h3><div id="pcp" class="muted">불러오는 중…</div></div>`;
+    <div class="card"><h3>회사채 발행예정<a class="right" href="#/bd" style="font-size:13px">추천 검토 · 엑셀 올리기</a></h3><div id="pbd" class="muted">불러오는 중…</div></div>
+    ${CP_ON ? '<div class="card"><h3>전단채<span class="cnt">최근 14일</span></h3><div id="pcp" class="muted">불러오는 중…</div></div>' : ''}`;
+  sb.from('bond_items').select(BOND_COLS).order('issue_on', { ascending: true, nullsFirst: false }).order('idx').then((r) => {
+    const el = $('#pbd'); if (!el) return;
+    if (r.error) { el.textContent = bondPerm(r.error); return; }
+    const live = (r.data || []).filter((b) => !bondPast(b)), past = (r.data || []).length - live.length;
+    el.outerHTML = live.length ? `<div class="rows">${live.map((b) => `<a class="list-row" href="#/p/bd${b.id}"><div class="t">${esc(bondText(b))}</div><div class="d">${esc(b.section || '')} · 발행 ${esc(b.issue_txt || '-')} · 자료 ${b.as_of ? fmtD(b.as_of) : '-'}</div></a>`).join('')}</div>${past ? `<a class="more" href="#/bd">발행일 지난 ${past}건 보기</a>` : ''}`
+      : `<div class="muted">발행일이 남은 건이 없습니다${past ? ` (지난 건 ${past}건)` : ''}. <a href="#/bd">엑셀 올리기</a></div>`;
+  });
   const since = new Date(Date.now() - 14 * 864e5).toISOString();
-  softRows(sb.from('cp_items').select('id,issuer,rating,rate,amount,maturity_on,tenor_days,note,created_at').gte('created_at', since).order('created_at', { ascending: false }).limit(20)).then((its) => {
+  if (CP_ON) softRows(sb.from('cp_items').select('id,issuer,rating,rate,amount,maturity_on,tenor_days,note,created_at').gte('created_at', since).order('created_at', { ascending: false }).limit(20)).then((its) => {
     const el = $('#pcp'); if (!el) return;
     el.outerHTML = its.length ? `<div class="rows">${its.map((it) => `<a class="list-row" href="#/p/cp${it.id}"><div class="t">${esc(cpText(it))}</div></a>`).join('')}</div>`
       : '<div class="muted">최근 14일 동안 올린 전단채가 없습니다.</div>';
@@ -1302,6 +1354,181 @@ function cpCoSheet(it, co, sg, reasons) {
     src: '금융감독원 전자공시시스템(DART)', foot: ['* 유의사항 : ' + PROD.CP.warn, '* 운용 가정 금액·예상 이자는 설명을 위한 예시이며 확정된 조건이 아닙니다.'] };
 }
 
+// ───────── 회사채 발행정보 → 대상 기업 추천 · 제안서 (12/30) ─────────
+// 엑셀(채권 발행예정 정보)을 두 사람 누구나 올림 → bond_items 갱신(같은 건은 고침, 빠진 건은 지움) → 발행일이 지나지 않은 건만 추천 다시 계산.
+// 대상 규칙은 전단채와 같은 scripts/cp_match.mjs(계좌보유 제외, 현금 50~500억·총자산 5,000억 이하, 주의 공시 제외).
+const BOND_RE = /회사채|채권|bond/i;
+const bondText = (b) => [issuerKey(b.issuer) || b.issuer, b.rating, b.tenor, b.rate != null ? `${b.rate_src === '민평' ? '민평 ' : ''}${(+b.rate).toFixed(3)}%` : b.band].filter(Boolean).join(' · ');
+const bondPast = (b) => !!b.issue_on && b.issue_on < ymd(new Date());
+const bondPerm = (e) => (/relation|does not exist|schema cache|permission|policy|denied/i.test(e?.message || '') ? 'Supabase에서 supabase/bond.sql을 한 번 실행해 주세요' : e?.message || String(e));
+const BOND_COLS = 'id,k,as_of,section,idx,issuer,rating,co_rating,demand_txt,issue_txt,issue_on,tenor,amount_txt,amount,rate_base,band,mp_txt,mp_head,rate,rate_src,managers,note,warn,updated_at';
+
+async function bondScorer() {
+  const sig60 = new Date(Date.now() - 60 * 864e5).toISOString().slice(0, 10);
+  const [cos, hold, deals, sigs] = await Promise.all([
+    allRows(() => sb.from('companies').select(CO_COLS).not('cash', 'is', null).neq('stage', '거절').order('id')),
+    allRows(() => sb.from('holdings').select('company_id,product,currency,amount,rate,maturity_on').order('id')).catch(() => []),
+    allRows(() => sb.from('deals').select('company_id,kind,product,maturity_on').order('id')),
+    allRows(() => sb.from('signals').select('company_id,label,filed_on').eq('cat', 'inflow').gte('filed_on', sig60).not('company_id', 'is', null).order('id')).catch(() => []),
+  ]);
+  return { cos, score: makeScorer({ hold, deals, sigs, risk: await riskIds(), target: tgtGet() }) };
+}
+// 검토 대기(new)만 다시 계산. 제안함·제외함은 그대로 둠
+async function bondRecalc(items, onStep) {
+  const { cos, score } = await bondScorer();
+  let n = 0;
+  for (const [i, b] of items.entries()) {
+    onStep?.(i, items.length);
+    must(await sb.from('bond_matches').delete().eq('item_id', b.id).eq('status', 'new'));
+    if (bondPast(b)) continue;
+    const keep = new Set(must(await sb.from('bond_matches').select('company_id').eq('item_id', b.id)).map((m) => m.company_id));
+    const ranked = rankFor(cos, score, { issuer: issuerKey(b.issuer), issue_on: b.issue_on, rate: b.rate, amount: b.amount, prodRe: BOND_RE, prodName: '회사채' }).filter((m) => !keep.has(m.company_id));
+    if (ranked.length) must(await sb.from('bond_matches').insert(ranked.map((m) => ({ ...m, item_id: b.id }))));
+    n += ranked.length;
+  }
+  return n;
+}
+
+async function bondUpload(file, out) {
+  const msg = (t) => { if (out) out.textContent = t; };
+  try {
+    msg('엑셀 읽는 중…');
+    const XLSX = await loadXLSX();
+    const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+    let P = null;
+    for (const sn of wb.SheetNames) { const r = parseBondSheet(XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: true, defval: null })); if (r.items.length) { P = r; break; } }
+    if (!P) { msg('발행회사 줄을 찾지 못했습니다. 회사채 발행정보 엑셀이 맞는지 확인해 주세요.'); return; }
+    const old = await sb.from('bond_items').select('id,k');
+    if (old.error) { msg(bondPerm(old.error)); return; }
+    const oldK = new Map(old.data.map((x) => [x.k, x.id])), newK = new Set(P.items.map((x) => x.k));
+    const gone = old.data.filter((x) => !newK.has(x.k));
+    const td = (v) => `<td>${esc(v ?? '')}</td>`;
+    msg('');
+    openSheet(`<h2>회사채 발행정보 올리기</h2><div class="sub">${esc(file.name)} · 자료 기준일 ${P.as_of ? fmtD(P.as_of) : '없음'} · ${P.items.length}건 (공모 ${P.items.filter((x) => x.section === '공모').length} · 사모 ${P.items.filter((x) => x.section === '사모').length})</div>
+      <div class="muted">엑셀과 같은지 확인해 주세요. 숫자는 엑셀 원문 그대로 저장합니다.</div>
+      <div style="overflow-x:auto;margin-top:6px"><table class="doc-tb wide"><thead><tr><th>발행회사</th><th>등급</th><th>발행일</th><th>만기</th><th>발행금액</th><th>민평·금리</th></tr></thead><tbody>
+      ${P.items.map((x) => `<tr>${td(x.issuer)}${td(x.rating)}${td(x.issue_txt)}${td(x.tenor)}${td(x.amount_txt)}${td(x.mp_txt || x.band)}</tr>${x.warn ? `<tr><td colspan="6" style="color:#b42318">⚠ ${esc(x.issuer)}: ${esc(x.warn)}</td></tr>` : ''}`).join('')}</tbody></table></div>
+      <div class="muted" style="margin-top:6px">새 건 ${P.items.filter((x) => !oldK.has(x.k)).length} · 고칠 건 ${P.items.filter((x) => oldK.has(x.k)).length} · 이번 엑셀에 없어 지울 건 ${gone.length}<br>발행일이 지난 건은 저장만 하고 추천하지 않습니다.</div>
+      <div class="btns"><button class="btn sec" data-close>취소</button><button class="btn" id="bok">반영하기</button></div>`, (p) => {
+      $('#bok', p).onclick = async () => {
+        const ok = $('#bok', p); ok.disabled = true;
+        try {
+          const now = new Date().toISOString();
+          const rows = P.items.map((x) => ({ ...x, uploaded_by: S.me.user_id, updated_at: now }));
+          const saved = must(await sb.from('bond_items').upsert(rows, { onConflict: 'k' }).select(BOND_COLS));
+          if (gone.length) must(await sb.from('bond_items').delete().in('id', gone.map((x) => x.id)));
+          const n = await bondRecalc(saved, (i, t) => (ok.textContent = `추천 계산 ${i + 1}/${t}`));
+          closeSheet();
+          msg(`완료: ${saved.length}건 반영${gone.length ? `, ${gone.length}건 삭제` : ''} · 추천 ${n}곳`);
+          toast('회사채 발행정보 반영 완료'); rerender();
+        } catch (err) { ok.disabled = false; ok.textContent = '반영하기'; toast('실패: ' + bondPerm(err), 4000); }
+      };
+    });
+  } catch (err) { console.error(err); msg('실패: ' + bondPerm(err)); }
+}
+
+// 오늘 탭·위젯용 (전단채 cpHome과 같은 모양)
+async function bondHome() {
+  const r = await sb.from('bond_items').select(BOND_COLS).order('issue_on', { ascending: true, nullsFirst: false }).order('idx');
+  const items = (r.data || []).filter((b) => !bondPast(b));
+  if (!items.length) return { items: [], wait: 0, top: [], bond: true };
+  const ms = await softRows(sb.from('bond_matches').select('id,item_id,score,reasons,companies(id,name,phone,direct_phone)').eq('status', 'new').in('item_id', items.map((i) => i.id)).order('score', { ascending: false }));
+  const latest = items[0], mine = ms.filter((m) => m.item_id === latest.id);
+  return { items, latest, wait: new Set(ms.map((m) => m.companies?.id)).size, top: mine.slice(0, 2), latestN: mine.length, bond: true }; // wait = 추천된 기업 수(중복 제외)
+}
+
+// 검토 화면 #/bd
+async function renderBond() {
+  const my = S.rid;
+  setTitle('회사채 추천', '<a href="#/today">오늘</a>');
+  const r = await sb.from('bond_items').select(BOND_COLS).order('issue_on', { ascending: true, nullsFirst: false }).order('idx');
+  if (my !== S.rid) return;
+  const up = `<div class="card"><h3>회사채 발행정보 올리기</h3><div class="muted">사내 '채권 발행예정 정보' 엑셀을 고르면 바로 반영하고 추천을 다시 계산합니다. 두 분 모두 올릴 수 있습니다.</div>
+    <input type="file" id="bf" accept=".xlsx,.xls" style="margin-top:10px"><div id="bft" class="muted" style="margin-top:6px"></div></div>`;
+  if (r.error) { view().innerHTML = `<div class="card"><h3>회사채 추천 준비 중</h3><div class="muted">${esc(bondPerm(r.error))}</div></div>`; return; }
+  const items = r.data || [];
+  const ms = items.length ? await softRows(sb.from('bond_matches').select('id,item_id,company_id,score,reasons,status,companies(id,name,assignee,stage,phone,direct_phone)').in('item_id', items.map((i) => i.id)).order('score', { ascending: false })) : [];
+  if (my !== S.rid) return;
+  const by = {}; ms.forEach((m) => (by[m.item_id] ||= []).push(m));
+  const ord = { new: 0, proposed: 1, excluded: 2 };
+  const asOf = items.map((b) => b.as_of).filter(Boolean).sort().pop();
+  const row = (m, b) => {
+    const c = m.companies || {}, ph = firstPhone(c.direct_phone || c.phone);
+    const btn = m.status === 'new' ? `<button class="btn sm ok" data-bok="${m.id}">제안</button><button class="btn sm sec" data-bno="${m.id}">제외</button>`
+      : `<span class="badge${m.status === 'proposed' ? ' hk' : ''}">${m.status === 'proposed' ? '제안함' : '제외함'}</span><button class="linkbtn" data-bundo="${m.id}">되돌리기</button>`;
+    return `<div class="cp-m${m.status === 'excluded' ? ' done' : ''}"><div class="grow"><a class="t" href="#/c/${c.id}">${esc(c.name || '')}</a> ${c.stage ? stageBadge(c.stage) : ''} ${memberBadge(c.assignee)} <span class="muted">${m.score}점</span>
+      <div class="d">${esc(m.reasons || '')}</div></div><div class="row" style="gap:4px;flex-wrap:wrap;justify-content:flex-end">${ph ? `<a class="btn sm sec" href="${telHref(ph)}">전화</a>` : ''}<a class="btn sm sec" href="#/p/bd${b.id}-${c.id}">제안서</a>${btn}</div></div>`;
+  };
+  const card = (b) => {
+    const list = (by[b.id] || []).sort((x, y) => ord[x.status] - ord[y.status] || y.score - x.score);
+    return `<div class="cp-item"><div class="cp-h"><span class="grow">${esc(bondText(b))}</span><a class="linkbtn" href="#/p/bd${b.id}">제안서</a></div>
+      <div class="muted">${esc(b.section || '')} · 발행 ${esc(b.issue_txt || '-')}${b.demand_txt ? ` · 수요예측 ${esc(b.demand_txt)}` : ''} · ${esc(b.amount_txt || '')}억${ourUnderwriter(b.managers) ? ' · <b style="color:#b42318">당사 인수단</b>' : ''}</div>
+      ${b.warn ? `<div class="muted" style="color:#b42318">⚠ ${esc(b.warn)}</div>` : ''}
+      ${bondPast(b) ? '<div class="muted">발행일이 지나 추천하지 않습니다.</div>' : list.length ? list.map((m) => row(m, b)).join('') : '<div class="muted">대상 규모·계좌 조건에 맞는 추천이 없습니다.</div>'}</div>`;
+  };
+  const live = items.filter((b) => !bondPast(b)), past = items.filter(bondPast);
+  view().innerHTML = up + (items.length ? `<div class="card"><h3>발행 예정<span class="cnt">${asOf ? `자료 ${fmtD(asOf)}` : ''} · ${live.length}건</span></h3>${live.map(card).join('') || '<div class="muted">발행일이 남은 건이 없습니다. 새 엑셀을 올려 주세요.</div>'}</div>
+    ${past.length ? `<div class="card"><h3>발행일 지난 건<span class="cnt">${past.length}건</span></h3>${past.map(card).join('')}</div>` : ''}` : '<div class="card"><div class="muted">아직 올린 회사채 발행정보가 없습니다.</div></div>');
+  $('#bf').onchange = (e) => e.target.files[0] && bondUpload(e.target.files[0], $('#bft'));
+  const findM = (id) => ms.find((m) => m.id === +id);
+  const setSt = async (id, st) => must(await sb.from('bond_matches').update({ status: st, reviewed_by: st === 'new' ? null : S.me.user_id, reviewed_at: st === 'new' ? null : new Date().toISOString() }).eq('id', id));
+  $$('[data-bok]').forEach((x) => (x.onclick = async () => {
+    x.disabled = true;
+    const m = findM(x.dataset.bok), b = items.find((i) => i.id === m.item_id), c = m.companies || {};
+    await setSt(m.id, 'proposed');
+    const due = addDays(sod(), 1); due.setHours(10, 0, 0, 0);
+    must(await sb.from('followups').insert({ company_id: m.company_id, due_at: due.toISOString(), note: `회사채 제안: ${bondText(b)}`, owner: c.assignee || S.me.user_id }));
+    toast('제안 대상으로 표시하고 내일 10시 연락 예약을 넣었습니다', 3000); rerender();
+  }));
+  $$('[data-bno]').forEach((x) => (x.onclick = async () => { x.disabled = true; await setSt(+x.dataset.bno, 'excluded'); rerender(); }));
+  $$('[data-bundo]').forEach((x) => (x.onclick = async () => { x.disabled = true; await setSt(+x.dataset.bundo, 'new'); rerender(); }));
+}
+
+// 제안서: 회사채 한 건 (회사 채권 제안서 양식)
+function bondSheet(b) {
+  return { title: `${b.issuer} (${b.section || '회사채'})`, asOf: b.as_of, asLabel: '자료 기준일',
+    fields: [['종목명', b.issuer], ['구분', b.section ? `회사채 (${b.section})` : '회사채'], ['신용등급', b.rating], ['회사 신용등급', b.co_rating], ['수요예측일', b.demand_txt],
+      ['발행일', b.issue_txt], ['만기', b.tenor], ['발행금액', b.amount_txt ? `${b.amount_txt} (억원)` : ''], ['금리 기준', b.rate_base], [b.section === '사모' ? '발행금리(예정)' : '금리밴드', b.band],
+      [`민평${b.mp_head ? ` (${b.mp_head})` : ''}`, b.mp_txt], ['매수금리', 'T.B.D'], ['비고', /인수단/.test(b.note || '') ? '' : b.note]], // 주관·인수단(증권사 이름)은 화면에 넣지 않음(12/30 지시: 회사명 삭제)
+    foot: BOND_FOOT };
+}
+const BOND_FOOT = ['* 상기 금리는 자료 기준일의 민평·밴드로서 확정 금리가 아니며, 수요예측·발행 시점에 따라 달라질 수 있습니다.',
+  '* 회사채는 예금자보호 대상이 아니며 발행회사 신용위험이 있습니다. 만기 전 매도 시 시장 상황에 따라 손실이 날 수 있습니다.',
+  '* 이 문서는 회사채 투자 참고용 목적 외의 용도로 사용하지 않으며 증권신고서 제출 전 외부 유출이 불가합니다.',
+  '* 최대한 정확한 정보를 담고자 노력하였으나 오류와 중요 정보의 누락이 있을 수 있으므로 정확성·완전성·적정성을 보장하지 않습니다.'];
+
+// 고객사 한 곳 + DART 공시·재무 (전단채 고객사 제안서와 같은 틀)
+function coParts(co, sg) {
+  const yr = String(co.fiscal || '').slice(0, 4);
+  const CAT = { inflow: '자금 유입', outflow: '자금 지출', finance: '재무' };
+  const disc = sg.flatMap((x) => [`- ${fmtD(x.filed_on)} ${x.label || CAT[x.cat]} (${CAT[x.cat]}) — ${x.title}`, ...(x.hint ? [`* ${x.hint}`] : []), `* 공시 원문: dart.fss.or.kr 접수번호 ${x.rcp_no}`]);
+  const hist = {};
+  String(co.fin_hist || '').split('/').forEach((x) => { const m = x.match(/(\d{4})\s*매출\s*([\d,.]+)억\s*·\s*영업익\s*(-?[\d,.]+)억/); if (m) hist[m[1]] = [m[2] + '억', m[3] + '억']; });
+  const rows = Object.keys(hist).filter((y) => y !== yr).sort().map((y) => [y, '-', hist[y][0], hist[y][1], '-', '-']);
+  if (yr || co.revenue != null) rows.push([yr || '최근', eokP(co.assets), eokP(co.revenue), eokP(co.op_income), eokP(co.net_income), eokP(co.cash)]);
+  return { yr, disc, coField: ['고객사', [co.name, [co.industry, co.district].filter(Boolean).join(' · ')].filter(Boolean)],
+    discSec: { h: '고객사 공시 (DART, 최근 180일)', points: disc.length ? disc : ['- 최근 180일 동안 자금 관련 공시가 없습니다.'] },
+    tables: rows.length ? [{ cap: `실적현황${co.report ? ` (${co.report})` : ''}`, head: ['', '총자산', '매출', '영업익', '순이익', '현금'], num: true, wide: true, rows }] : [] };
+}
+function bondCoSheet(b, co, sg, reasons) {
+  const P = coParts(co, sg);
+  const amt = +(reasons.match(/제안 약 ([\d,.]+)억/)?.[1]?.replace(/,/g, '') || 0);
+  const t1 = String(b.tenor || '').split('/')[0].replace(/년$/, '') + (/\//.test(b.tenor || '') ? '년' : '');
+  const yearly = amt && b.rate != null ? Math.round(amt * 1e8 * (+b.rate / 100) / 1e4) : 0;
+  const fields = [P.coField, ...bondSheet(b).fields.filter(([k]) => !['매수금리', '비고', '대표주관 (인수)'].includes(k)),
+    ['운용 가정 금액', amt ? `${amt.toLocaleString()}억` : ''],
+    ['예상 이자', yearly ? `연 약 ${yearly.toLocaleString()}만원 (세전, ${b.rate_src || '금리'} ${(+b.rate).toFixed(3)}% 가정${/\//.test(b.tenor || '') ? `, ${t1} 트랜치 기준` : ''})` : '']];
+  const pts = [
+    `- ${b.issuer}${b.rating ? ` ${b.rating}` : ''} · ${b.tenor || ''} · 발행 ${b.issue_txt || '-'}${b.mp_txt ? ` · 민평 ${b.mp_txt}` : b.band ? ` · ${b.band}` : ''}`,
+    ...(sg.length ? ['* 최근 공시의 자금 유입·지급 일정을 감안해, 당장 쓰지 않는 여유자금을 만기가 정해진 회사채로 운용하는 안'] : []),
+    ...(co.cash != null ? [`- 현금성자산 ${eokP(co.cash)}${P.yr ? ` (${P.yr}년 결산 기준)` : ''}${co.assets ? ` · 총자산 ${eokP(co.assets)}` : ''}`] : []),
+    ...(amt ? [`* 이 중 약 ${amt.toLocaleString()}억을 운용하는 경우를 가정한 예시입니다.`] : []),
+  ];
+  return { title: `${co.name} · 회사채 운용 제안`, asOf: ymd(new Date()), asLabel: '작성일', fields,
+    secs: [P.discSec, { h: '제안 포인트', points: pts }], tables: P.tables, src: '금융감독원 전자공시시스템(DART), 사내 채권 발행예정 정보' + (b.as_of ? ` (${fmtD(b.as_of)})` : ''),
+    foot: [...BOND_FOOT.slice(0, 2), '* 운용 가정 금액·예상 이자는 설명을 위한 예시이며 확정된 조건이 아닙니다.', ...BOND_FOOT.slice(2)] };
+}
+
 function showSheet(title, d) {
   setTitle(title, '<a href="#/p">목록</a>');
   view().innerHTML = `<div class="sanae-bar noprint">사내한 · 고객 교부·배포 불가</div><div class="doc">${sheetHtml(d)}</div>`;
@@ -1345,7 +1572,8 @@ async function renderWidget() {
       ${tile('#/plan', fu.length, '', '오늘 연락할 곳', over ? `지난 예약 ${over}건 포함` : '내 예약', over > 0)}
       ${tile('#/today', calls.length, `/${goal}`, '오늘 내 전화', calls.length >= goal ? '목표 달성' : `남은 ${goal - calls.length}통`, false)}
       ${tile('#/plan', matN, '건', '7일 안 만기', matN ? `약 ${man(matAmt)}` : '없음', matN > 0)}
-      ${tile('#/cp', cp.wait, '곳', '전단채 제안 대기', cp.latest ? esc(cp.latest.issuer || '최신 상품') : '최근 7일 상품 없음', cp.wait > 0)}
+      ${cp.bond ? tile('#/bd', cp.wait, '곳', '회사채 제안 대기', cp.latest ? esc(issuerKey(cp.latest.issuer) || '발행 예정') : '발행 예정 없음', cp.wait > 0)
+        : tile('#/cp', cp.wait, '곳', '전단채 제안 대기', cp.latest ? esc(cp.latest.issuer || '최신 상품') : '최근 7일 상품 없음', cp.wait > 0)}
       ${tile('#/today', sigN, '곳', '공시 신호 (7일)', '자금 유입·경영 변화 등', false)}
       ${tile('#/deals', dl.length, '건', '이번 달 성사', dl.length ? `약 ${man(sum(dl))}` : '아직 없음', false)}
     </div>
@@ -1411,7 +1639,7 @@ async function renderToday() {
   const strip = `<div class="strip">
       <div${drill({ t: 'a', u: S.me.user_id, f: sod().toISOString(), to: addDays(sod(), 1).toISOString(), k: ['전화'], title: '오늘 내 전화' })}><b class="${callsToday.length >= goal ? 'ok-t' : ''}">${callsToday.length}<small>/${goal}</small></b><span>오늘 전화</span></div>
       <a href="#/plan"${over.length ? ' class="hot"' : ''}><b>${over.length + today.length}</b><span>연락 예약${over.length ? ' (지남)' : ''}</span></a>
-      <a href="#/cp"${cp.wait ? ' class="hot"' : ''}><b>${cp.wait}</b><span>전단채 대기</span></a>
+      <a href="${cp.bond ? '#/bd' : '#/cp'}"${cp.wait ? ' class="hot"' : ''}><b>${cp.wait}</b><span>${cp.bond ? '회사채 대기' : '전단채 대기'}</span></a>
       <a href="#sigc"><b>${sigTop.length}</b><span>공시 신호</span></a></div>`;
 
   const todoCard = `<div class="card"><div class="hd"><h3>오늘 할 일</h3><a href="#/plan">일정 ›</a></div>
@@ -1425,7 +1653,13 @@ async function renderToday() {
         : '<div class="muted">이 지역에 추천할 곳이 없습니다. 다른 권역이나 구를 눌러 보세요.</div>'}
       <div class="muted" style="font-size:12px;margin-top:4px">현금 ${tg.cashMin}~${tg.cashMax}억 · 계좌보유(다른 관리자 고객)·주의 공시 제외 · ${esc(zone.why)}</div></div>`;
 
-  const cpCard = cp.latest ? `<div class="card"><div class="hd"><h3>전단채 추천</h3><a href="#/cp">검토 ›</a></div>
+  const bondCard = cp.latest ? `<div class="card"><div class="hd"><h3>회사채 추천</h3><a href="#/bd">검토 ›</a></div>
+      <div class="cpbox"><b>${esc(issuerKey(cp.latest.issuer) || cp.latest.issuer)}</b> ${esc([cp.latest.rating, cp.latest.tenor, cp.latest.mp_txt ? '민평 ' + cp.latest.mp_txt : cp.latest.band].filter(Boolean).join(' · '))}
+        <div class="d">${esc([cp.latest.issue_txt ? '발행 ' + cp.latest.issue_txt : '', cp.latest.amount_txt ? cp.latest.amount_txt + '억' : '', cp.latest.section].filter(Boolean).join(' · '))}</div></div>
+      ${cp.top.length ? `<div class="rows">${cp.top.map((m) => { const c = m.companies || {}; return `<div class="rrow"><div class="grow"><a class="t" href="#/c/${c.id}">${esc(c.name || '')}</a><div class="d">${esc(m.reasons || '')}</div></div>${telBtn(c)}</div>`; }).join('')}</div>` : '<div class="muted">이 건은 검토할 추천이 없습니다.</div>'}
+      ${cp.latestN > 2 || cp.items.length > 1 ? `<a class="more" href="#/bd">발행 예정 ${cp.items.length}건 · 추천 기업 ${cp.wait}곳 모두 보기</a>` : ''}</div>`
+    : `<div class="card"><div class="hd"><h3>회사채 추천</h3><a href="#/bd">열기 ›</a></div><div class="muted">발행일이 남은 회사채가 없습니다. 새 발행정보 엑셀을 올려 주세요.</div></div>`;
+  const cpCard = cp.bond ? bondCard : cp.latest ? `<div class="card"><div class="hd"><h3>전단채 추천</h3><a href="#/cp">검토 ›</a></div>
       <div class="cpbox"><b>${esc(cp.latest.issuer || '상품명 미상')}</b> ${esc([cp.latest.rating, cp.latest.rate != null ? cp.latest.rate + '%' : '', cp.latest.amount ? eok(cp.latest.amount) : ''].filter(Boolean).join(' · '))}
         <div class="d">${esc([cp.latest.maturity_on ? '만기 ' + fmtD(cp.latest.maturity_on) : '', cp.latest.tenor_days ? cp.latest.tenor_days + '일' : '', (cp.latest.note || '').match(/팔자|사자/)?.[0]].filter(Boolean).join(' · '))}</div></div>
       ${cp.top.length ? `<div class="rows">${cp.top.map((m) => { const c = m.companies || {}; return `<div class="rrow"><div class="grow"><a class="t" href="#/c/${c.id}">${esc(c.name || '')}</a><div class="d">${esc(m.reasons || '')}</div></div>${telBtn(c)}</div>`; }).join('')}</div>` : '<div class="muted">이 상품은 검토할 추천이 없습니다.</div>'}
@@ -1471,7 +1705,7 @@ async function renderToday() {
   }));
   $$('[data-more]').forEach((b) => (b.onclick = () => { S[b.dataset.more] = !S[b.dataset.more]; rerender(); }));
   $$('[data-fold]').forEach((d) => d.addEventListener('toggle', () => { (S.fold ||= {})[d.dataset.fold] = d.open; }));
-  $('#cpclip').onclick = () => pasteFromClipboard();
+  if ($('#cpclip')) $('#cpclip').onclick = () => pasteFromClipboard();
   const sl = $('.strip a[href="#sigc"]');
   if (sl) sl.onclick = (e) => { e.preventDefault(); $('#sigc')?.scrollIntoView({ behavior: 'smooth' }); };
 }
@@ -2157,14 +2391,14 @@ async function renderSettings() {
         <div class="grow"><label>총자산 최대</label><input id="tg3" type="number" inputmode="numeric" value="${tgtGet().assetsMax}"></div></div>
       <div class="btns"><button class="btn sec" id="tgs">저장</button><button class="btn sec" id="tgr">기본값(50·500·5,000)</button></div></div>
     <div class="card"><h3>데이터 가져오기</h3>
-      <div class="muted">타겟리스트 엑셀(.xlsx)을 고르면 기업이 등록됩니다. 여러 파일을 한 번에 골라도 되고, 같은 사업자번호는 하나로 합쳐집니다. 다시 가져와도 단계·담당·기록은 그대로 유지됩니다.</div>
+      <div class="muted">타겟리스트 엑셀 또는 <b>법인영업목록</b> 엑셀(.xlsx)을 고르면 기업이 등록됩니다. 두 분 모두 올릴 수 있습니다. 같은 사업자번호는 하나로 합쳐지고, 다시 가져와도 단계·담당·기록은 그대로 유지됩니다.<br>법인영업목록은 반영 전에 건수를 먼저 보여 주며, 이미 있는 기업은 계좌 여부(정상거래 = 계좌보유)·출처만 바꿉니다.</div>
       <input type="file" id="xf" accept=".xlsx,.xls,.csv" multiple style="margin-top:10px"><div class="progress" hidden id="pg"><div></div></div><div id="pgt" class="muted" style="margin-top:6px"></div></div>
     <div class="card"><h3>오늘 숫자 (위젯)</h3><div class="muted">매일 먼저 볼 숫자 6개만 한 화면에 모았습니다. 홈 화면의 영업노트 아이콘을 <b>길게 누르면</b> '오늘 숫자'가 보이고, 그것을 끌어 홈 화면에 따로 둘 수 있습니다.</div><div class="btns"><a class="btn" href="#/w">오늘 숫자 열기</a></div></div>
     <div class="card"><h3>계좌 여부 일괄 갱신</h3>
       <div class="muted">사내 시스템에서 계좌를 대조한 엑셀(.xlsx·.csv)을 고르면 <b>사업자번호</b>로 찾아 <b>계좌 여부만</b> 바꿉니다. 회사명·담당·기록은 건드리지 않고 새 기업도 추가하지 않습니다.<br>필요한 열: 사업자번호, 계좌여부(Y·보유 / N·없음 / 확인필요). 바꾸기 전에 건수를 먼저 보여 줍니다.</div>
       <input type="file" id="af" accept=".xlsx,.xls,.csv,.tsv" style="margin-top:10px"><div id="aft" class="muted" style="margin-top:6px"></div></div>
     <div class="card"><h3>영업일지·일괄 다운로드</h3><div class="muted">기간별로 내가 입력한 활동·성사·일정을 정리해 일지로 만들고,<br>메일로 보내거나 엑셀 한 파일로 받습니다.</div><div class="btns"><a class="btn" href="#/journal">영업일지 열기</a></div></div>
-    <div class="card"><h3>사용설명서</h3><div class="muted">처음 쓰는 분을 위한 화면별 사용법과 자주 묻는 것.</div><div class="btns"><a class="btn" href="#/manual">사용설명서 열기</a><a class="btn sec" href="#/cp">전단채 추천</a></div></div>
+    <div class="card"><h3>사용설명서</h3><div class="muted">처음 쓰는 분을 위한 화면별 사용법과 자주 묻는 것.</div><div class="btns"><a class="btn" href="#/manual">사용설명서 열기</a><a class="btn sec" href="#/bd">회사채 추천</a></div></div>
     <div class="card"><h3>휴지통</h3><div class="muted">실수로 지운 기록·예약·성사·기업을 30일 안에 되살립니다.</div><div class="btns"><a class="btn sec" href="#/trash">휴지통 열기</a></div></div>
     <div class="card"><h3>내보내기 (백업)</h3><div class="btns"><button class="btn sec" data-exp="companies">기업</button><button class="btn sec" data-exp="activities">활동 기록</button><button class="btn sec" data-exp="deals">성사 기록</button></div>
       <div class="muted" style="margin-top:6px">엑셀에서 열리는 CSV 파일로 저장됩니다.</div></div>
@@ -2248,8 +2482,12 @@ async function importFiles(files) {
     set(0.02, '엑셀 읽는 중…');
     const XLSX = await loadXLSX();
     const map = new Map();
-    for (const f of files) {
-      const wb = XLSX.read(await f.arrayBuffer(), { type: 'array' });
+    const books = [];
+    for (const f of files) books.push([f, XLSX.read(await f.arrayBuffer(), { type: 'array' })]);
+    const sales = books.filter(([, wb]) => isSalesList(XLSX, wb));
+    if (sales.length) { await salesListImport(XLSX, sales, set); if (sales.length === books.length) return; }
+    for (const [f, wb] of books) {
+      if (sales.some(([, w]) => w === wb)) continue;
       const names = wb.SheetNames.filter((n) => /^타겟리스트/.test(n));
       const sheets = names.length ? names : wb.SheetNames.filter((n) => !/안내|제외|원천|계좌없음_신규/.test(n));
       for (const sn of sheets) {
@@ -2295,13 +2533,86 @@ async function importFiles(files) {
   } catch (err) { console.error(err); set(0, '가져오기 실패: ' + (err.message || err)); }
 }
 
+// ───────── 법인영업목록(사내 시스템 추출: 업체명_형태포함·당사거래구분 …) ─────────
+// 12/30: 두 사람 모두 [데이터 가져오기]로 올림. 이미 있는 기업은 계좌 여부·출처(·규모·등급·거래 상세)만 바꾸고
+// 회사명·재무(DART 대조값)는 건드리지 않는다. 없는 기업은 새로 넣는다. 정상거래 = 계좌보유, 그 밖(미거래·휴면·과거이력) = 계좌없음.
+const hkey = (v) => String(v ?? '').replace(/\s/g, '');
+function sheetRows(XLSX, ws) { return XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null }); }
+function isSalesList(XLSX, wb) { return wb.SheetNames.some((n) => (sheetRows(XLSX, wb.Sheets[n])[0] || []).some((h) => hkey(h) === '업체명_형태포함')); }
+const tradeAcct = (t) => (String(t || '').trim() === '정상거래' ? '계좌보유' : '계좌없음');
+async function salesListImport(XLSX, books, set) {
+  const recs = new Map(); let blank = 0;
+  for (const [f, wb] of books) {
+    const dm = f.name.match(/20\d\d[.\-_]?(\d\d)[.\-_]?(\d\d)/);
+    const src = `서울 법인영업목록(${dm ? `${+dm[1]}/${+dm[2]}` : fmtD(new Date()).slice(5, 10)})`;
+    for (const sn of wb.SheetNames) {
+      const rows = sheetRows(XLSX, wb.Sheets[sn]); const head = (rows[0] || []).map(hkey);
+      const col = (re) => head.findIndex((h) => re.test(h));
+      const ix = { biz: col(/^사업자(등록)?번호$/), name: col(/^업체명_형태포함$/), ceo: col(/^대표자명$/), size: col(/^기업규모$/), ind: col(/^업종명/), reg: col(/^주소KEY$/),
+        rev: col(/^매출액_억원$/), fis: col(/^결산기준일/), grade: col(/^영업등급$/), trade: col(/^당사거래구분$/), mgr: col(/^관리자구분$/), br: col(/^관리점$/), n: col(/^계좌수$/), dorm: col(/^휴면통합계좌수$/), past: col(/^과거이력여부$/) };
+      if (ix.name < 0 || ix.biz < 0) continue;
+      for (const r of rows.slice(1)) {
+        const v = (k) => (ix[k] >= 0 && r[ix[k]] != null && String(r[ix[k]]).trim() !== '' ? r[ix[k]] : null);
+        const biz = String(v('biz') ?? '').replace(/\D/g, '');
+        if (biz.length !== 10) { if (v('name')) blank++; continue; }
+        const o = recs.get(biz) || { biz, src };
+        const put = (k, x) => { if (x != null && o[k] == null) o[k] = x; };
+        put('name', v('name') && String(v('name')).trim()); put('ceo', v('ceo') && String(v('ceo')).trim()); put('size', v('size')); put('ind', v('ind')); put('reg', v('reg'));
+        put('grade', v('grade')); put('trade', v('trade')); put('mgr', v('mgr')); put('br', v('br')); put('n', v('n')); put('dorm', v('dorm')); put('past', v('past'));
+        if (v('rev') != null && +v('rev')) put('rev', +v('rev'));
+        const fs = String(v('fis') ?? ''); if (/^\d{8}$/.test(fs)) put('fis', `${fs.slice(0, 4)}-${fs.slice(4, 6)}-${fs.slice(6, 8)}`);
+        recs.set(biz, o);
+      }
+    }
+  }
+  if (!recs.size) { set(0, '법인영업목록에서 사업자번호가 있는 줄을 찾지 못했습니다.'); return; }
+  set(0.1, '영업노트 기업과 맞춰 보는 중…');
+  const extra = !(await sb.from('companies').select('biz_size').limit(1)).error; // bond.sql 실행 뒤 칸
+  const cos = await allRows(() => sb.from('companies').select('id,biz_no,name,account_status,source').order('id'));
+  const byBiz = new Map(cos.filter((c) => c.biz_no && !c.biz_no.startsWith('M:')).map((c) => [c.biz_no.replace(/\D/g, ''), c]));
+  const detail = (o) => [o.trade, o.mgr, o.br, o.n ? `계좌 ${o.n}` : null, o.dorm ? `휴면·통합 ${o.dorm}` : null, o.past === 'Y' ? '과거이력 Y' : null].filter(Boolean).join(' · ') || null;
+  const ext = (o) => (extra ? { biz_size: o.size ?? null, sales_grade: o.grade ?? null, acct_detail: detail(o) } : {});
+  const upd = [], add = [], chg = {};
+  for (const o of recs.values()) {
+    if (!o.name) continue;
+    const a = tradeAcct(o.trade), c = byBiz.get(o.biz);
+    if (c) {
+      const srcs = (c.source || '').split(', ').filter(Boolean); if (!srcs.includes(o.src)) srcs.push(o.src);
+      if (c.account_status !== a) (chg[a] ||= []).push(c.name);
+      upd.push({ biz_no: c.biz_no, name: c.name, account_status: a, source: srcs.join(', '), ...ext(o) });
+    } else add.push({ biz_no: fmtBiz(o.biz), name: o.name, ceo: o.ceo ?? null, industry: o.ind ?? null, region: o.reg ?? null, revenue: o.rev ?? null, fiscal: o.fis ?? null, account_status: a, source: o.src, ...ext(o) });
+  }
+  set(0, '');
+  await new Promise((done) => openSheet(`<h2>법인영업목록 가져오기</h2><div class="sub">${books.map(([f]) => esc(f.name)).join(', ')} · 사업자번호 ${recs.size.toLocaleString()}곳</div>
+    <div class="list-row"><div class="t">새로 넣을 기업 <b>${add.length.toLocaleString()}곳</b></div><div class="d">계좌보유 ${add.filter((x) => x.account_status === '계좌보유').length.toLocaleString()} · 계좌없음 ${add.filter((x) => x.account_status === '계좌없음').length.toLocaleString()}</div></div>
+    <div class="list-row"><div class="t">이미 있는 기업 <b>${upd.length.toLocaleString()}곳</b> — 계좌 여부·출처만 갱신</div><div class="d">${Object.entries(chg).map(([k, l]) => `${k}(으)로 바뀜 ${l.length}곳: ${l.slice(0, 3).map(esc).join(' · ')}${l.length > 3 ? ' 외' : ''}`).join('<br>') || '계좌 여부가 바뀌는 곳 없음'}</div></div>
+    <div class="muted" style="margin-top:6px">회사명·재무 숫자(DART 대조값)·단계·담당·기록은 그대로 둡니다. 정상거래 = 계좌보유, 미거래·휴면·과거이력 = 계좌없음.${blank ? ` 사업자번호가 비어 뺀 줄 ${blank}줄.` : ''}</div>
+    <div class="btns"><button class="btn sec" data-close>취소</button><button class="btn" id="sok">반영하기</button></div>`, (p) => {
+    $('#sok', p).onclick = async () => {
+      closeSheet();
+      try {
+        const all = [...upd, ...add]; let n = 0;
+        for (const grp of [upd, add]) for (let i = 0; i < grp.length; i += 500) {
+          must(await sb.from('companies').upsert(grp.slice(i, i + 500), { onConflict: 'biz_no' }));
+          n += Math.min(500, grp.length - i); set(n / all.length, `${n.toLocaleString()} / ${all.length.toLocaleString()}곳 저장 중…`);
+        }
+        set(1, `완료: 새 기업 ${add.length.toLocaleString()}곳, 갱신 ${upd.length.toLocaleString()}곳`);
+        S.districts = []; S.list._stale = true; toast('법인영업목록 반영 완료');
+      } catch (err) { console.error(err); set(0, '반영 실패: ' + (err.message || err)); }
+      done();
+    };
+    p.querySelector('[data-close]')?.addEventListener('click', () => done());
+  }));
+}
+
 // ───────── 계좌 여부 일괄 갱신 (사업자번호 기준, 계좌 여부만) ─────────
 const BIZ_H = /사업자(등록)?번호/;
-const ACC_H = /당사계좌|계좌여부|계좌보유여부|계좌상태|대조결과|계좌/;
+const ACC_H = /당사거래구분|당사계좌|계좌여부|계좌보유여부|계좌상태|대조결과|^계좌$/;
 function acctFromCell(v) {
   const t = String(v ?? '').trim().replace(/\s/g, '').toUpperCase();
   if (!t) return null;
-  if (/^(Y|O|YES|보유|있음|유)$/.test(t) || t.startsWith('계좌보유')) return '계좌보유';
+  if (/^(Y|O|YES|보유|있음|유|정상거래)$/.test(t) || t.startsWith('계좌보유')) return '계좌보유';
+  if (/^(미거래|휴면·?통합만|과거이력만)$/.test(t)) return '계좌없음';
   if (/^(N|X|NO|없음|미보유|무)$/.test(t) || t.startsWith('계좌없음')) return '계좌없음';
   if (/확인|대조|미포함|미확인/.test(t)) return '대조필요';
   return null;
@@ -2322,7 +2633,7 @@ async function readSheetRows(file) {
     if (hi < 0) continue;
     const head = rows[hi].map((h) => String(h).replace(/\s/g, ''));
     const bi = head.findIndex((h) => BIZ_H.test(h));
-    const ai = head.findIndex((h, i) => i !== bi && ACC_H.test(h));
+    const ai = ((i) => (i >= 0 ? i : head.findIndex((h, j) => j !== bi && ACC_H.test(h))))(head.findIndex((h) => h === '당사거래구분'));
     if (ai < 0) continue;
     for (const r of rows.slice(hi + 1)) out.push({ biz: String(r[bi] ?? '').replace(/\D/g, ''), acct: acctFromCell(r[ai]), raw: String(r[ai] ?? '').trim() });
   }
