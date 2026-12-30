@@ -885,7 +885,7 @@ async function renderCP() {
   const wait = ms.filter((m) => m.status === 'new').length;
   const mRow = (m, it) => {
     const c = m.companies || {}, ph = firstPhone(c.direct_phone || c.phone);
-    const tools = `${ph ? `<a class="btn sm sec" href="${telHref(ph)}">전화</a>` : ''}<button class="btn sm sec" data-cpmsg="${m.id}">문구</button>`;
+    const tools = `${ph ? `<a class="btn sm sec" href="${telHref(ph)}">전화</a>` : ''}<button class="btn sm sec" data-cpmsg="${m.id}">문구</button><a class="btn sm sec" href="#/p/cp${it.id}-${c.id}">제안서</a>`;
     const btn = m.status === 'new'
       ? `<button class="btn sm ok" data-cpok="${m.id}">제안</button><button class="btn sm sec" data-cpno="${m.id}">제외</button>`
       : `<span class="badge${m.status === 'proposed' ? ' hk' : ''}">${m.status === 'proposed' ? '제안함' : '제외함'}</span><button class="linkbtn" data-cpundo="${m.id}">되돌리기</button>`;
@@ -1019,6 +1019,7 @@ async function renderManual() {
       <li>아래 <b>제안서</b> 탭: 법인 금리표, 상품별 12종(RP·MMT·MMW·법인 MMF·MMDA 신탁·정기예금신탁·전단채·원화채권·외화 RP·외화 정기예금신탁·외화 스왑신탁·외화채권), 채권(원화 사모·원화 공모·외화), 최근 전단채.</li>
       <li>양식은 회사 채권 제안서와 같습니다: 종목 표 → 투자포인트 → 실적현황 → 각주.</li>
       <li>금리와 채권 자료는 매주 기업DB와 함께 주시는 내부 자료로 Claude가 갱신합니다. 기준일이 제목 아래 찍힙니다.</li>
+      <li><b>전단채 고객사별 제안서</b>: 전단채 추천 화면의 추천 기업 줄 [제안서], 또는 전단채 제안서 아래 '고객사별 제안서'를 누르면 그 기업의 DART 공시(최근 180일 자금 유입·지출·재무)·현금성자산·실적과 전단채 조건을 한 장으로 묶어 보여 줍니다. 운용 가정 금액·예상 이자는 예시입니다.</li>
       <li>상품별 화면의 금리 줄을 누르면 그 금리로 예상 이자(세전, 가정 계산)가 바뀝니다.</li>
     </ul>
     <h3>오늘 숫자 (위젯)</h3>
@@ -1167,10 +1168,30 @@ async function renderProposal(id) {
   const bonds = all.filter((x) => x.product.startsWith('B:')).sort((a, b) => String(b.as_of || '').localeCompare(String(a.as_of || '')));
   const asOf = Object.values(rates).map((x) => x.as_of).filter(Boolean).sort().pop();
   if (!id) return proposalHome(rates, asOf, bonds);
-  if (/^cp\d+$/.test(id)) {
-    const it = must(await sb.from('cp_items').select('id,issuer,rating,rate,amount,maturity_on,tenor_days,note,created_at').eq('id', +id.slice(2)))[0];
+  const cpm = id.match(/^cp(\d+)(?:-(\d+))?$/);
+  if (cpm) {
+    const it = must(await sb.from('cp_items').select('id,issuer,rating,rate,amount,maturity_on,tenor_days,note,created_at').eq('id', +cpm[1]))[0];
+    if (my !== S.rid) return;
     if (!it) { view().innerHTML = '<div class="empty">지워진 전단채입니다.</div>'; return; }
-    return showSheet('전단채', cpSheet(it));
+    if (!cpm[2]) {
+      const ms = await softRows(sb.from('cp_matches').select('company_id,score,reasons,status,companies(name)').eq('item_id', it.id).neq('status', 'excluded').order('score', { ascending: false }));
+      if (my !== S.rid) return;
+      showSheet('전단채', cpSheet(it));
+      if (ms.length) view().insertAdjacentHTML('beforeend', `<div class="card noprint"><h3>고객사별 제안서<span class="cnt">추천 ${ms.length}곳 · 공시 연결</span></h3><div class="rows">${ms.map((m) => `<a class="list-row" href="#/p/cp${it.id}-${m.company_id}"><div class="t">${esc(m.companies?.name || '')}${m.status === 'proposed' ? ' <span class="badge hk">제안함</span>' : ''}</div><div class="d">${esc(m.reasons || '')}</div></a>`).join('')}</div></div>`);
+      return;
+    }
+    const cid = +cpm[2];
+    const since = ymd(new Date(Date.now() - 180 * 864e5));
+    const [co, sg, mt] = await Promise.all([
+      sb.from('companies').select('id,name,industry,district,cash,assets,equity,revenue,op_income,net_income,fiscal,report,fin_hist').eq('id', cid).then((r) => must(r)[0]),
+      softRows(sb.from('signals').select('filed_on,title,cat,label,hint,rcp_no').eq('company_id', cid).gte('filed_on', since).in('cat', ['inflow', 'outflow', 'finance']).order('filed_on', { ascending: false }).limit(5)),
+      softRows(sb.from('cp_matches').select('reasons').eq('item_id', it.id).eq('company_id', cid)),
+    ]);
+    if (my !== S.rid) return;
+    if (!co) { view().innerHTML = '<div class="empty">지워진 기업입니다.</div>'; return; }
+    showSheet('고객사 제안서', cpCoSheet(it, co, sg, mt[0]?.reasons || ''));
+    view().insertAdjacentHTML('beforeend', `<div class="card noprint"><div class="btns"><a class="btn sec" href="#/p/cp${it.id}">상품 화면</a><a class="btn sec" href="#/c/${co.id}">기업 화면</a></div></div>`);
+    return;
   }
   if (id.startsWith('B:')) {
     const b = bonds.find((x) => x.product === id);
@@ -1213,10 +1234,11 @@ function sheetHtml(d) {
   const val = (v) => (Array.isArray(v) ? v.map((x) => esc(stripFirm(x))).join('<br>') : esc(stripFirm(v)));
   const fields = (d.fields || []).filter(([, v]) => v != null && v !== '' && !(Array.isArray(v) && !v.length));
   const pt = (p) => { const s = stripFirm(p); return /^\s*\*/.test(s) ? `<li class="sub">${esc(s.replace(/^\s*\*\s*/, ''))}</li>` : `<li>${esc(s.replace(/^\s*-\s*/, ''))}</li>`; };
-  const tb = (t) => `<div class="doc-sec">${t.cap ? `<h4>${esc(t.cap)}</h4>` : ''}<table class="doc-tb">${t.head ? `<thead><tr>${t.head.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead>` : ''}<tbody>
+  const tb = (t) => `<div class="doc-sec">${t.cap ? `<h4>${esc(t.cap)}</h4>` : ''}<table class="doc-tb${t.wide ? ' wide' : ''}">${t.head ? `<thead><tr>${t.head.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead>` : ''}<tbody>
     ${t.rows.map((rw) => `<tr${rw._ri != null ? ` data-ri="${rw._ri}"` : ''}>${(rw.cells || rw).map((c, i) => `<td${i && t.num ? ' class="r"' : ''}>${val(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
   return `<div class="doc-h"><div><div class="doc-t">${esc(stripFirm(d.title || ''))}</div><div class="doc-s">${d.asOf ? `${d.asLabel || '기준일'} ${fmtD(d.asOf)}` : ''}</div></div><div class="doc-badge">사내한</div></div>
     ${fields.length ? `<table class="doc-tb dkv">${fields.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${val(v)}</td></tr>`).join('')}</table>` : ''}
+    ${(d.secs || []).map((x) => (x.points.length ? `<div class="doc-sec"><h4>${esc(x.h)}</h4><ul class="doc-pts">${x.points.map(pt).join('')}</ul></div>` : '')).join('')}
     ${(d.points || []).length ? `<div class="doc-sec"><h4>투자포인트</h4><ul class="doc-pts">${d.points.map(pt).join('')}</ul></div>` : ''}
     ${(d.tables || []).map(tb).join('')}
     ${d.sim ? `<div class="doc-sec"><h4>예상 이자 (가정 계산, 세전)</h4><div class="row" style="gap:8px;margin-bottom:6px"><label>금액(억)<input id="sa" type="number" inputmode="decimal" value="10"></label><label>기간(일)<input id="sd" type="number" inputmode="numeric" value="30"></label></div><p id="sim"></p></div>` : ''}
@@ -1235,15 +1257,49 @@ function prodSheet(pd, rt) {
     tables: [{ cap: '수익률', head: ['구분', '금리(연, 세전)', '비고'], rows: rows.length ? rows.map((x, i) => ({ _ri: i, cells: [x.label, pctTxt(x.rate).replace(/&amp;/g, '&'), x.note || ''] })) : [['이번 주 금리 반영 전', '-', '']] }],
     foot: [RATE_NOTE, '* 유의사항 : ' + pd.warn] };
 }
-function cpSheet(it) {
+function cpInfo(it) {
   const n = it.note || '';
-  const kind = n.match(/^(ABSTB|ABCP|STB|CP)\b/)?.[1], iss = n.match(/발행 (\d{1,2}\/\d{1,2})/)?.[1];
-  const base = n.match(/기초자산 ([^·]+)/)?.[1]?.trim(), enh = n.match(/보강 ([^·]+)/)?.[1]?.trim();
+  return { kind: n.match(/^(ABSTB|ABCP|STB|CP)\b/)?.[1], iss: n.match(/발행 (\d{1,2}\/\d{1,2})/)?.[1],
+    base: n.match(/기초자산 ([^·]+)/)?.[1]?.trim(), enh: n.match(/보강 ([^·]+)/)?.[1]?.trim() };
+}
+function cpFields(it) {
+  const { kind, iss, base, enh } = cpInfo(it);
+  return [['종목명', it.issuer || ''], ['종류', kind || ''], ['신용등급', it.rating || ''], ['절대금리', it.rate != null ? `${(+it.rate).toFixed(2)}%` : ''],
+    ['투자기간', it.tenor_days ? `${it.tenor_days}일` : ''], ['발행일', iss || ''], ['만기일', it.maturity_on ? fmtD(it.maturity_on) : ''],
+    ['발행금액', it.amount ? eok(it.amount) : ''], ['매수금리', 'T.B.D'], ['기초자산', base || ''], ['신용보강', enh || '']];
+}
+function cpSheet(it) {
+  const { kind } = cpInfo(it);
   return { title: `${it.issuer || '전자단기사채'}${kind ? ` (${kind})` : ''}`, asOf: ymd(new Date(it.created_at)), asLabel: '등록일',
-    fields: [['종목명', it.issuer || ''], ['종류', kind || ''], ['신용등급', it.rating || ''], ['절대금리', it.rate != null ? `${(+it.rate).toFixed(2)}%` : ''],
-      ['투자기간', it.tenor_days ? `${it.tenor_days}일` : ''], ['발행일', iss || ''], ['만기일', it.maturity_on ? fmtD(it.maturity_on) : ''],
-      ['발행금액', it.amount ? eok(it.amount) : ''], ['매수금리', 'T.B.D'], ['기초자산', base || ''], ['신용보강', enh || '']],
-    foot: ['* 유의사항 : ' + PROD.CP.warn] };
+    fields: cpFields(it), foot: ['* 유의사항 : ' + PROD.CP.warn] };
+}
+// 고객사별: 밴드 전단채 + 그 기업의 DART 공시(최근 180일, 자금 유입·지출·재무) + 재무
+const eokP = (v) => (v == null || v === '' ? '-' : `${Math.round(+v).toLocaleString()}억`);
+function cpCoSheet(it, co, sg, reasons) {
+  const { kind } = cpInfo(it);
+  const amt = +(reasons.match(/제안 약 ([\d,.]+)억/)?.[1]?.replace(/,/g, '') || 0);
+  const yr = String(co.fiscal || '').slice(0, 4);
+  const intr = amt && it.rate && it.tenor_days ? Math.round(amt * 1e8 * (+it.rate / 100) * it.tenor_days / 365 / 1e4) : 0;
+  const fields = [...cpFields(it).filter(([k]) => k !== '매수금리'),
+    ['운용 가정 금액', amt ? `${amt.toLocaleString()}억` : ''],
+    ['예상 이자', intr ? `약 ${intr.toLocaleString()}만원 (세전, ${it.tenor_days}일 단리 일할 가정)` : '']];
+  const CAT = { inflow: '자금 유입', outflow: '자금 지출', finance: '재무' };
+  const disc = sg.flatMap((x) => [`- ${fmtD(x.filed_on)} ${x.label || CAT[x.cat]} (${CAT[x.cat]}) — ${x.title}`, ...(x.hint ? [`* ${x.hint}`] : []), `* 공시 원문: dart.fss.or.kr 접수번호 ${x.rcp_no}`]);
+  const pts = [
+    `- ${it.issuer || '전자단기사채'}${kind ? ` ${kind}` : ''}${it.rating ? ` ${it.rating}` : ''} · 연 ${it.rate != null ? (+it.rate).toFixed(2) : '-'}% (세전) · ${it.tenor_days ? it.tenor_days + '일' : ''}${it.maturity_on ? `, 만기 ${fmtD(it.maturity_on)}` : ''}`,
+    ...(sg.length ? ['* 최근 공시의 자금 유입·지급 일정에 맞춰, 쓰기 전까지의 대기자금을 만기가 정해진 단기 상품으로 운용하는 안'] : []),
+    ...(co.cash != null ? [`- 현금성자산 ${eokP(co.cash)}${yr ? ` (${yr}년 결산 기준)` : ''}${co.assets ? ` · 총자산 ${eokP(co.assets)}` : ''}`] : []),
+    ...(amt ? [`* 이 중 약 ${amt.toLocaleString()}억을 운용하는 경우를 가정한 예시입니다.`] : []),
+  ];
+  const hist = {};
+  String(co.fin_hist || '').split('/').forEach((x) => { const m = x.match(/(\d{4})\s*매출\s*([\d,.]+)억\s*·\s*영업익\s*(-?[\d,.]+)억/); if (m) hist[m[1]] = [m[2] + '억', m[3] + '억']; });
+  const rows = Object.keys(hist).filter((y) => y !== yr).sort().map((y) => [y, '-', hist[y][0], hist[y][1], '-', '-']);
+  if (yr || co.revenue != null) rows.push([yr || '최근', eokP(co.assets), eokP(co.revenue), eokP(co.op_income), eokP(co.net_income), eokP(co.cash)]);
+  return { title: `${co.name} · 전단채 운용 제안`, asOf: ymd(new Date()), asLabel: '작성일',
+    fields: [['고객사', [co.name, [co.industry, co.district].filter(Boolean).join(' · ')].filter(Boolean)], ...fields],
+    secs: [{ h: '고객사 공시 (DART, 최근 180일)', points: disc.length ? disc : ['- 최근 180일 동안 자금 관련 공시가 없습니다.'] }, { h: '제안 포인트', points: pts }],
+    tables: rows.length ? [{ cap: `실적현황${co.report ? ` (${co.report})` : ''}`, head: ['', '총자산', '매출', '영업익', '순이익', '현금'], num: true, wide: true, rows }] : [],
+    src: '금융감독원 전자공시시스템(DART)', foot: ['* 유의사항 : ' + PROD.CP.warn, '* 운용 가정 금액·예상 이자는 설명을 위한 예시이며 확정된 조건이 아닙니다.'] };
 }
 
 function showSheet(title, d) {

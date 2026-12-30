@@ -274,3 +274,6 @@ details.fold>summary span{color:var(--sub);font-size:13px;font-weight:400}
 .doc-pts li.sub::before{content:'* ';color:#888}
 .doc-foot div{margin-top:2px}
 @media print{body *{visibility:hidden!important}}
+.doc-tb.wide{font-size:12.5px}
+.doc-tb.wide th,.doc-tb.wide td{padding:6px 4px}
+.doc-sec{overflow-x:auto}
