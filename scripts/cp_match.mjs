@@ -56,8 +56,9 @@ export function makeScorer({ hold = [], deals = [], sigs = [], risk = [], now = 
     const at = it.issue_on || today;
     const near = hs.filter((h) => h.maturity_on && Math.abs(dd(at, h.maturity_on)) <= 14).sort((a, b) => Math.abs(dd(at, a.maturity_on)) - Math.abs(dd(at, b.maturity_on)))[0];
     if (near) { s += 30; why.push(`보유 ${near.product || '자산'} ${md(near.maturity_on)} 만기${near.amount ? ' ' + eok(+near.amount) : ''}`); }
-    else {
-      const soon = hs.filter((h) => h.maturity_on && dd(today, h.maturity_on) >= -3 && dd(today, h.maturity_on) <= 30).sort((a, b) => a.maturity_on.localeCompare(b.maturity_on))[0];
+    let soon = null;
+    if (!near) {
+      soon = hs.filter((h) => h.maturity_on && dd(today, h.maturity_on) >= -3 && dd(today, h.maturity_on) <= 30).sort((a, b) => a.maturity_on.localeCompare(b.maturity_on))[0];
       if (soon) { s += 15; why.push(`보유 자산 ${md(soon.maturity_on)} 만기`); }
     }
     // 2) 최근 60일 자금 유입 공시
@@ -75,7 +76,7 @@ export function makeScorer({ hold = [], deals = [], sigs = [], risk = [], now = 
     else if (hs.some((h) => PR.test(h.product || ''))) { s += 10; why.push(`타사 ${PN} 보유`); }
     // 5) 여유 자금 성격: 당사 등급 · 현금 비중 · 연락 가능성
     s += { A: 15, B: 8 }[c.grade] || 0;
-    if (assets && cash / assets >= 0.5) { s += 10; why.push(`현금 비중 ${Math.round(cash / assets * 100)}%`); }
+    if (assets && cash / assets >= 0.5) { s += 10; if (!it.bond) why.push(`현금 비중 ${Math.round(cash / assets * 100)}%`); }
     else if (assets && cash / assets >= 0.3) s += 5;
     if (['관심', '세미나참석', '계좌개설', '상품가입', '관리중'].includes(c.stage)) { s += 10; why.push(`단계 ${c.stage}`); }
     else if (c.stage === '접촉중') s += 5;
@@ -83,6 +84,19 @@ export function makeScorer({ hold = [], deals = [], sigs = [], risk = [], now = 
     if (c.starred) s += 5;
     const ld = c.last_contact_at ? Math.round((now - new Date(c.last_contact_at)) / 864e5) : null;
     if (ld != null && ld <= 30) { s += 5; why.push(`최근 접촉 ${ld}일 전`); }
+    // 6) 회사채: 만기·성격에 맞는 자금인지 (12/30 사용자 승인 기준)
+    //   2년 이하 → 곧 쓸 돈을 잠시 굴리는 곳(자금 유입 공시·만기 도래·우리 고객)
+    //   3년 이상·신종(영구) → 흑자이고 현금 비중 30% 이상, 쓸 곳이 정해진 유입 공시가 없는 오래 둘 여유자금
+    if (it.bond) {
+      const B = it.bond, ev = !!(sg || near || soon || dm);
+      const prof = (c.op_income != null && +c.op_income > 0) || (c.net_income != null && +c.net_income > 0);
+      const ratio = assets ? cash / assets : 0;
+      const shortOk = B.short && !B.perp && (ev || ours);
+      const longOk = (B.long || B.perp) && prof && ratio >= 0.3 && !sg;
+      if (!shortOk && !longOk) return null;
+      if (longOk && !shortOk) { s += 10; why.unshift(`${B.perp ? '신종(영구)' : B.longT + '년물'} 적합: 흑자 · 현금 비중 ${Math.round(ratio * 100)}% · 쓸 곳 정해진 공시 없음`); }
+      else why.unshift(`${B.shortT}년물 적합: 곧 쓸 자금 잠시 운용`);
+    }
     why.push(`현금 ${Math.round(cash).toLocaleString('ko-KR')}억 · 제안 약 ${suggestAmt(cash, it.amount)}억`);
     return { s, why };
   };
@@ -98,3 +112,16 @@ export function rankFor(cos, score, it) {
 
 // 저장할 cp_items 칸만 (종류·발행일 등은 note에 글로 들어 있음)
 export const itemRow = ({ issuer, rating, rate, maturity_on, tenor_days, amount, note }) => ({ issuer, rating, rate, maturity_on, tenor_days, amount, note });
+
+// 회사채 여러 건을 한꺼번에: 점수 높은 순으로 나누되 한 기업은 최대 2건, 한 건은 최대 TOP곳 (keep: 건별 이미 검토한 기업)
+export function rankBonds(cos, score, items, keep = {}) {
+  const pairs = [];
+  items.forEach((it, i) => cos.forEach((c) => { if (keep[i]?.has(c.id)) return; const r = score(c, it); if (r && r.s >= MIN_SCORE) pairs.push({ i, c, r }); }));
+  pairs.sort((a, b) => b.r.s - a.r.s || (+b.c.cash || 0) - (+a.c.cash || 0) || a.i - b.i);
+  const per = items.map(() => []), used = {};
+  for (const { i, c, r } of pairs) {
+    if (per[i].length >= TOP || (used[c.id] || 0) >= 2) continue;
+    per[i].push({ company_id: c.id, score: r.s, reasons: r.why.join(' · ') }); used[c.id] = (used[c.id] || 0) + 1;
+  }
+  return per;
+}

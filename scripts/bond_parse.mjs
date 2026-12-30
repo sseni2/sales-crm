@@ -78,3 +78,11 @@ export function parseBondSheet(rows) {
 
 // 당사(SK증권)가 대표주관·인수단에 든 건: 자료 각주상 그 트랜치 수요예측 참여 불가
 export const ourUnderwriter = (managers) => /(^|[\s,(])SK([\s,)]|$)/.test(String(managers || ''));
+
+// 만기 성격: '2/3년' → 짧은(2년)·긴(3년) 트랜치 둘 다, '영구NC5'·'30NC2'·신종 → 영구
+export function bondTenor(b) {
+  const t = String(b.tenor || ''), perp = /영구|NC|신종/i.test(t + ' ' + (b.issuer || ''));
+  const ys = perp ? [] : (t.match(/[\d.]+(?=\s*(?:\/|년))/g) || []).map(Number);
+  const sh = ys.filter((y) => y <= 2), lo = ys.filter((y) => y >= 3);
+  return { perp, short: sh.length > 0, long: lo.length > 0, shortT: sh.length ? Math.min(...sh) : null, longT: lo.length ? lo.join('/') : null };
+}

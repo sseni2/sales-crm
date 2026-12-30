@@ -2,8 +2,8 @@ import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 import { renderJournal } from './journal.js';
 import { AI_PROMPT } from './prompt.js';
 import { parseCP, cleanBand, CP_RE } from './scripts/cp_parse.mjs';
-import { makeScorer, rankFor, itemRow, CO_COLS, TARGET, eligible } from './scripts/cp_match.mjs';
-import { parseBondSheet, issuerKey, ourUnderwriter } from './scripts/bond_parse.mjs';
+import { makeScorer, rankFor, rankBonds, itemRow, CO_COLS, TARGET, eligible } from './scripts/cp_match.mjs';
+import { parseBondSheet, issuerKey, ourUnderwriter, bondTenor } from './scripts/bond_parse.mjs';
 // 12/30 사용자: 전단채는 당분간 쓰지 않음 → 화면 입구만 숨기고 코드는 남겨 둠(다시 쓰면 true)
 const CP_ON = false;
 
@@ -792,7 +792,7 @@ async function saveCpPaste(raw) {
   if (dup.data) return '이미 올린 글입니다. 아래 목록에서 확인하세요';
   const sig60 = new Date(Date.now() - 60 * 864e5).toISOString().slice(0, 10);
   const [cos, hold, deals, sigs] = await Promise.all([
-    allRows(() => sb.from('companies').select(CO_COLS).not('cash', 'is', null).neq('stage', '거절').order('id')),
+    allRows(() => sb.from('companies').select(CO_COLS + ',op_income,net_income').not('cash', 'is', null).neq('stage', '거절').order('id')),
     allRows(() => sb.from('holdings').select('company_id,product,currency,amount,rate,maturity_on').order('id')).catch(() => []),
     allRows(() => sb.from('deals').select('company_id,kind,product,maturity_on').order('id')),
     allRows(() => sb.from('signals').select('company_id,label,filed_on').eq('cat', 'inflow').gte('filed_on', sig60).not('company_id', 'is', null).order('id')).catch(() => []),
@@ -999,6 +999,8 @@ async function renderManual() {
       <li>올리기 전에 읽은 내용(발행회사·등급·발행일·만기·발행금액·민평)을 표로 보여 줍니다. 엑셀과 같은지 보고 [반영하기]를 누르세요. 숫자는 엑셀 원문 그대로 저장합니다.</li>
       <li>새 엑셀을 올리면 같은 건은 고치고, 새 엑셀에 없는 건은 지웁니다. 발행일이 지난 건은 추천하지 않습니다.</li>
       <li>추천 대상은 전단채와 같은 규칙입니다: 계좌보유(다른 관리자 고객) 제외, 현금성자산 50~500억·총자산 5,000억 이하, 주의 공시 제외. 우리 둘이 담당·성사한 곳은 예외로 넣습니다.</li>
+      <li>회사채는 만기에 맞는 돈인지 봅니다. <b>2년 이하</b>는 자금 유입 공시·만기 도래 등 곧 쓸 돈이 있는 곳, <b>3년 이상·신종(영구)</b>은 흑자이고 현금 비중 30% 이상이며 쓸 곳이 정해진 공시가 없는 곳만 추천합니다.</li>
+      <li>한 기업은 발행 예정 회사채 중 가장 맞는 2건까지만 추천해, 건마다 다른 기업이 나옵니다.</li>
       <li>추천 줄의 [제안서]는 그 기업의 DART 공시·재무와 회사채 조건을 한 장으로 보여 줍니다. 운용 가정 금액·예상 이자는 예시입니다.</li>
       <li>당사가 대표주관·인수단에 든 건은 빨간 글씨로 표시합니다(자료 각주: 인수단 해당 트랜치 수요예측 참여 불가).</li>
       <li>요일이 자료 기준일과 다른 해와 맞는 줄(옛 자료가 섞였을 수 있음)은 ⚠로 알려 드립니다.</li>
@@ -1376,15 +1378,21 @@ async function bondScorer() {
 // 검토 대기(new)만 다시 계산. 제안함·제외함은 그대로 둠
 async function bondRecalc(items, onStep) {
   const { cos, score } = await bondScorer();
+  // 발행일 남은 건 전체를 한꺼번에 나눔(한 기업 최대 2건). 그래서 올린 건 말고 남은 건도 함께 다시 계산
+  const all = must(await sb.from('bond_items').select(BOND_COLS)).filter((b) => !bondPast(b));
+  const pastIds = items.filter(bondPast).map((b) => b.id);
+  if (pastIds.length) must(await sb.from('bond_matches').delete().in('item_id', pastIds).eq('status', 'new'));
+  if (!all.length) return 0;
+  must(await sb.from('bond_matches').delete().in('item_id', all.map((b) => b.id)).eq('status', 'new'));
+  const done = await softRows(sb.from('bond_matches').select('item_id,company_id').in('item_id', all.map((b) => b.id)));
+  const keep = all.map((b) => new Set(done.filter((m) => m.item_id === b.id).map((m) => m.company_id)));
+  const its = all.map((b) => ({ issuer: issuerKey(b.issuer), issue_on: b.issue_on, rate: b.rate, amount: b.amount, prodRe: BOND_RE, prodName: '회사채', bond: bondTenor(b) }));
+  const per = rankBonds(cos, score, its, keep);
   let n = 0;
-  for (const [i, b] of items.entries()) {
-    onStep?.(i, items.length);
-    must(await sb.from('bond_matches').delete().eq('item_id', b.id).eq('status', 'new'));
-    if (bondPast(b)) continue;
-    const keep = new Set(must(await sb.from('bond_matches').select('company_id').eq('item_id', b.id)).map((m) => m.company_id));
-    const ranked = rankFor(cos, score, { issuer: issuerKey(b.issuer), issue_on: b.issue_on, rate: b.rate, amount: b.amount, prodRe: BOND_RE, prodName: '회사채' }).filter((m) => !keep.has(m.company_id));
-    if (ranked.length) must(await sb.from('bond_matches').insert(ranked.map((m) => ({ ...m, item_id: b.id }))));
-    n += ranked.length;
+  for (const [i, b] of all.entries()) {
+    onStep?.(i, all.length);
+    if (per[i].length) must(await sb.from('bond_matches').insert(per[i].map((m) => ({ ...m, item_id: b.id }))));
+    n += per[i].length;
   }
   return n;
 }
