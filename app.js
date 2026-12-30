@@ -33,7 +33,7 @@ const PAGE = 50;
 const S = {
   session: null, me: null, members: [], mm: {},
   list: { q: '', stage: '', region: '', district: '', grade: '', acct: '', owner: '', sort: 'cash', amt: 'cash', min: '', max: '', rows: [], count: 0 },
-  todayMine: false, planMine: false, planFrom: 0, dealKind: '', districts: [],
+  todayMine: false, planMine: false, planView: '', planDate: '', dealKind: '', districts: [],
 };
 
 // ───────── 도우미 ─────────
@@ -961,9 +961,9 @@ async function renderManual() {
     </ul>
     <h3>탭별로 하는 일</h3>
     <ul>
-      <li><b>오늘</b> — 맨 위 4칸(오늘 전화/목표 · 연락 예약 · 전단채 대기 · 공시 신호, 누르면 해당 화면), 오늘 할 일(기한 지남·오늘·내일), 오늘 콜 추천, 전단채 추천, 공시 신호, 접어 둔 방문 동선·다가오는 만기·자금 일정.</li>
+      <li><b>오늘</b> — 맨 위 4칸(오늘 전화/목표 · 연락 예약 · 회사채 대기 · 공시 신호, 누르면 해당 화면), 오늘 할 일(기한 지남·오늘·내일), 오늘 콜 추천, 회사채 추천, 공시 신호, 접어 둔 방문 동선·다가오는 만기·자금 일정.</li>
       <li><b>기업</b> — 대상 기업 검색. 단계·담당·지역·구·등급·계좌 여부·금액 조건(현금성자산·총자산·매출 등 억 단위)으로 거를 수 있습니다.</li>
-      <li><b>일정</b> — 앞으로 2주 연락 예약.</li>
+      <li><b>일정</b> — 연락 예약을 캘린더로 봅니다. 위의 <b>일·주·월</b>로 바꾸고(마지막 선택을 기억), ◀ ▶로 넘기고, [오늘]로 돌아옵니다. 날짜를 누르면 그날 목록이 나옵니다. 기한 지난 연락은 맨 위에 접어 둡니다.</li>
       <li><b>대시보드</b> — 활동 숫자(오늘·주·월), 영업 단계 현황, 최근 활동, 담당자별 실적과 성사 기록.</li>
       <li><b>일지</b> — 기간을 정해 영업일지를 만들고 메일·엑셀로 보냅니다.</li>
       <li><b>설정</b> — 이름, 알림, 영업 대상 규모, 엑셀 가져오기, 사용설명서, 휴지통, 내보내기, 비밀번호.</li>
@@ -2266,28 +2266,61 @@ function regionOf(addr) {
 }
 
 // ───────── 일정 ─────────
+// 일정: 일·주·월 캘린더 (12/30 사용자: "일정은 캘린더로, 일·주 선택 가능하게")
 async function renderPlan() {
   const my = S.rid;
   setTitle('일정', `<button id="mine">${S.planMine ? '내 일정' : '전체 일정'} ▾</button>`);
   $('#mine').onclick = () => { S.planMine = !S.planMine; rerender(); };
-  const start = addDays(sod(), S.planFrom), end = addDays(start, 14);
-  let q = sb.from('followups').select('id,due_at,note,owner,company_id,companies(id,name,phone,direct_phone,grade,stage)').eq('done', false).lt('due_at', end.toISOString()).order('due_at');
-  if (S.planFrom > 0) q = q.gte('due_at', start.toISOString());
-  if (S.planMine) q = q.eq('owner', S.me.user_id);
-  const fu = must(await q);
-  const groups = {};
-  fu.forEach((f) => { const k = dayDiff(f.due_at) < 0 ? 'over' : ymd(new Date(f.due_at)); (groups[k] ||= []).push(f); });
-  const keys = Object.keys(groups).sort((a, b) => (a === 'over' ? -1 : b === 'over' ? 1 : a < b ? -1 : 1));
+  const mode = S.planView ||= localStorage.getItem('yn_planview') || 'week';
+  const cur = sod(S.planDate ? new Date(S.planDate + 'T00:00:00') : new Date()), today = sod();
+  const wkStart = (d) => addDays(d, -((d.getDay() + 6) % 7)); // 월요일 시작
+  let start, end;
+  if (mode === 'month') { start = wkStart(new Date(cur.getFullYear(), cur.getMonth(), 1)); end = addDays(wkStart(new Date(cur.getFullYear(), cur.getMonth() + 1, 0)), 7); }
+  else { start = wkStart(cur); end = addDays(start, 7); } // 일 보기도 주 띠의 건수를 위해 한 주를 읽음
+  const sel = 'id,due_at,note,owner,company_id,companies(id,name,phone,direct_phone,grade,stage)';
+  const mine = (q) => (S.planMine ? q.eq('owner', S.me.user_id) : q);
+  const [fu, over] = await Promise.all([
+    mine(sb.from('followups').select(sel).eq('done', false).gte('due_at', start.toISOString()).lt('due_at', end.toISOString()).order('due_at')).then(must),
+    mine(sb.from('followups').select(sel).eq('done', false).lt('due_at', today.toISOString()).order('due_at')).then(must),
+  ]);
   if (my !== S.rid) return;
-  view().innerHTML = `<div class="card row"><button class="btn sm sec" id="prev"${S.planFrom <= 0 ? ' disabled' : ''}>◀ 이전 2주</button>
-      <div class="grow" style="text-align:center;font-weight:600">${fmtD(start)} ~ ${fmtD(addDays(end, -1))}</div><button class="btn sm sec" id="nextp">다음 2주 ▶</button></div>
-    <div class="card">${keys.length ? keys.map((k) => `<div class="date-h">${k === 'over' ? '<span class="due-over">기한 지남</span>' : `${fmtD(k)} · ${rel(k)}`}</div>${groups[k].map((f) => {
-      const c = f.companies || {}, p = firstPhone(c.direct_phone || c.phone);
-      return `<div class="item"><div class="grow"><a class="t" href="#/c/${c.id}">${esc(c.name)}</a> ${stageBadge(c.stage)} ${memberBadge(f.owner)}<div class="d">${k === 'over' ? fmtDT(f.due_at) : hm(new Date(f.due_at))}${f.note ? ' · ' + esc(f.note) : ''}</div></div>
-        ${p ? `<a class="btn sm ok" href="${telHref(p)}" data-call="${c.id}">전화</a>` : ''}<button class="btn sm sec" data-log="${c.id}">기록</button><button class="btn sm sec" data-editrec="fu" data-id="${f.id}">수정</button></div>`;
-    }).join('')}`).join('') : '<div class="empty">이 기간에 예약된 연락이 없습니다.</div>'}</div>`;
-  $('#prev').onclick = () => { S.planFrom = Math.max(0, S.planFrom - 14); rerender(); };
-  $('#nextp').onclick = () => { S.planFrom += 14; rerender(); };
+  const by = {}; fu.forEach((f) => (by[ymd(new Date(f.due_at))] ||= []).push(f));
+  const WD = ['일', '월', '화', '수', '목', '금', '토'];
+  const md = (d) => `${d.getMonth() + 1}/${d.getDate()}`;
+  const item = (f, showDay) => {
+    const c = f.companies || {}, p = firstPhone(c.direct_phone || c.phone);
+    return `<div class="item"><div class="grow"><a class="t" href="#/c/${c.id}">${esc(c.name || '')}</a> ${stageBadge(c.stage)} ${memberBadge(f.owner)}<div class="d">${showDay ? fmtDT(f.due_at) : hm(new Date(f.due_at))}${f.note ? ' · ' + esc(f.note) : ''}</div></div>
+      ${p ? `<a class="btn sm ok" href="${telHref(p)}" data-call="${c.id}">전화</a>` : ''}<button class="btn sm sec" data-log="${c.id}">기록</button><button class="btn sm sec" data-editrec="fu" data-id="${f.id}">수정</button></div>`;
+  };
+  const cls = (d) => [ymd(d) === ymd(today) ? 'today' : '', mode === 'day' && ymd(d) === ymd(cur) ? 'on' : '', d.getDay() === 0 ? 'sun' : d.getDay() === 6 ? 'sat' : ''].filter(Boolean).join(' ');
+  const strip = (s0) => `<div class="cal-wk">${[...Array(7)].map((_, i) => { const d = addDays(s0, i), n = (by[ymd(d)] || []).length;
+    return `<button class="cal-d ${cls(d)}" data-d="${ymd(d)}"><span>${WD[d.getDay()]}</span><b>${d.getDate()}</b><i>${n ? n + '건' : ''}</i></button>`; }).join('')}</div>`;
+  const title = mode === 'day' ? `${cur.getFullYear()}. ${md(cur)}(${WD[cur.getDay()]})` : mode === 'week' ? `${md(start)} ~ ${md(addDays(start, 6))}` : `${cur.getFullYear()}년 ${cur.getMonth() + 1}월`;
+  let body;
+  if (mode === 'day') {
+    const L = by[ymd(cur)] || [];
+    body = `<div class="card">${strip(wkStart(cur))}</div><div class="card"><h3>${md(cur)}(${WD[cur.getDay()]}) · ${rel(ymd(cur))}<span class="cnt">${L.length}건</span></h3>${L.length ? L.map((f) => item(f)).join('') : '<div class="empty">이날 예약된 연락이 없습니다.</div>'}</div>`;
+  } else if (mode === 'week') {
+    const days = [...Array(7)].map((_, i) => addDays(start, i)).filter((d) => (by[ymd(d)] || []).length);
+    body = `<div class="card">${strip(start)}</div><div class="card">${days.length ? days.map((d) => `<div class="date-h">${md(d)}(${WD[d.getDay()]}) · ${rel(ymd(d))}</div>${by[ymd(d)].map((f) => item(f)).join('')}`).join('') : '<div class="empty">이번 주에 예약된 연락이 없습니다.</div>'}</div>`;
+  } else {
+    const n = Math.round((end - start) / 864e5);
+    body = `<div class="card"><div class="cal-m">${['월', '화', '수', '목', '금', '토', '일'].map((w) => `<div class="cal-h">${w}</div>`).join('')}${[...Array(n)].map((_, i) => { const d = addDays(start, i), L = by[ymd(d)] || [];
+      return `<button class="cal-c ${cls(d)}${d.getMonth() !== cur.getMonth() ? ' out' : ''}" data-d="${ymd(d)}"><b>${d.getDate()}</b>${L.length ? `<i>${L.length}</i>` : ''}</button>`; }).join('')}</div>
+      <div class="muted" style="margin-top:6px">날짜를 누르면 그날 일정을 봅니다.</div></div>`;
+  }
+  view().innerHTML = `<div class="card"><div class="row" style="gap:6px"><div class="seg">${[['day', '일'], ['week', '주'], ['month', '월']].map(([k, t]) => `<button data-mode="${k}" class="${mode === k ? 'on' : ''}">${t}</button>`).join('')}</div>
+      <div class="grow" style="text-align:center;font-weight:600">${title}</div></div>
+      <div class="row" style="gap:6px;margin-top:8px"><button class="btn sm sec" id="pprev">◀</button><button class="btn sm sec grow" id="ptoday">오늘</button><button class="btn sm sec" id="pnext">▶</button></div></div>
+    ${over.length ? `<details class="card"><summary><span class="due-over">기한 지난 연락 ${over.length}건</span></summary>${over.map((f) => item(f, true)).join('')}</details>` : ''}${body}`;
+  const go = (d) => { S.planDate = ymd(d); rerender(); };
+  const setMode = (m) => { S.planView = m; localStorage.setItem('yn_planview', m); };
+  const step = mode === 'day' ? 1 : mode === 'week' ? 7 : 0;
+  $('#pprev').onclick = () => go(step ? addDays(cur, -step) : new Date(cur.getFullYear(), cur.getMonth() - 1, 1));
+  $('#pnext').onclick = () => go(step ? addDays(cur, step) : new Date(cur.getFullYear(), cur.getMonth() + 1, 1));
+  $('#ptoday').onclick = () => go(today);
+  $$('[data-mode]').forEach((b) => (b.onclick = () => { setMode(b.dataset.mode); rerender(); }));
+  $$('[data-d]').forEach((b) => (b.onclick = () => { setMode('day'); go(new Date(b.dataset.d + 'T00:00:00')); }));
   $$('[data-log]').forEach((b) => (b.onclick = () => openActivity(+b.dataset.log)));
 }
 
