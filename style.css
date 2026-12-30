@@ -257,9 +257,20 @@ details.fold>summary span{color:var(--sub);font-size:13px;font-weight:400}
 .doc-tb th,.doc-tb td{border:1px solid #d7dbe3;padding:7px 8px;text-align:left;vertical-align:top}
 .doc-tb thead th{background:#eef2f8;color:#1f3864}
 .doc-tb td.r{text-align:right;font-weight:700;white-space:nowrap}
-.doc-tb.kv th{width:28%;background:#f6f8fb}
+.doc-tb.dkv{display:table;table-layout:fixed}
+.doc-tb.dkv th{width:30%;background:#f6f8fb;white-space:nowrap;word-break:keep-all}
+.doc-tb.dkv td{word-break:keep-all;overflow-wrap:anywhere}
 .doc-tb tr[data-ri]{cursor:pointer}
 .doc-tb tr.on td{background:#fff6e0}
 .doc-foot{margin-top:18px;font-size:12px;color:#555;line-height:1.5;border-top:1px solid #d7dbe3;padding-top:8px}
 .doc-from{margin-top:6px;text-align:right;font-weight:700;font-size:13.5px}
 @media print{#tabs,#top,.noprint,#toast{display:none!important}body{background:#fff}#view{padding:0}.doc{box-shadow:none;margin:0;padding:0}}
+
+.sanae-bar{background:#fdecea;color:#b42318;font-weight:700;font-size:13px;text-align:center;padding:8px 10px;border-radius:10px;margin:10px 0}
+.doc-badge{border:2px solid #b42318;color:#b42318;font-weight:800;font-size:13px;padding:2px 8px;border-radius:6px;white-space:nowrap}
+.doc-pts{margin:0;padding-left:18px}
+.doc-pts li{font-size:14px;line-height:1.55}
+.doc-pts li.sub{list-style:none;margin-left:-4px;color:#444;font-size:13px}
+.doc-pts li.sub::before{content:'* ';color:#888}
+.doc-foot div{margin-top:2px}
+@media print{body *{visibility:hidden!important}}
