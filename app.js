@@ -3,7 +3,7 @@ import { renderJournal } from './journal.js';
 import { AI_PROMPT } from './prompt.js';
 import { parseCP, cleanBand, CP_RE } from './scripts/cp_parse.mjs';
 import { makeScorer, rankFor, rankBonds, itemRow, CO_COLS, TARGET, eligible } from './scripts/cp_match.mjs';
-import { parseBondSheet, issuerKey, ourUnderwriter, bondTenor } from './scripts/bond_parse.mjs';
+import { parseBondSheet, bondTextRows, issuerKey, ourUnderwriter, bondTenor } from './scripts/bond_parse.mjs';
 // 12/30 사용자: 전단채는 당분간 쓰지 않음 → 화면 입구만 숨기고 코드는 남겨 둠(다시 쓰면 true)
 const CP_ON = false;
 
@@ -996,6 +996,7 @@ async function renderManual() {
     <h3>회사채 추천</h3>
     <ul>
       <li>사내 '채권 발행예정 정보' 엑셀을 <b>오늘 탭 → 회사채 추천</b>(또는 제안서 탭 '회사채 발행예정' → 엑셀 올리기)에서 고릅니다. 두 분 모두 올릴 수 있습니다.</li>
+      <li><b>사진으로 올리기</b>: 사진을 고르면 Claude 앱으로 보내는 창이 뜹니다(요청문도 함께 복사). Claude가 준 코드 블록을 복사해 [붙여넣기] 칸에 넣고 [읽기]를 누르면 엑셀과 같은 확인 표가 나옵니다. 사진은 영업노트 서버에 올리지 않습니다. <b>사진 판독은 틀릴 수 있으니 숫자를 사진과 꼭 맞춰 보세요.</b></li>
       <li>올리기 전에 읽은 내용(발행회사·등급·발행일·만기·발행금액·민평)을 표로 보여 줍니다. 엑셀과 같은지 보고 [반영하기]를 누르세요. 숫자는 엑셀 원문 그대로 저장합니다.</li>
       <li>새 엑셀을 올리면 같은 건은 고치고, 새 엑셀에 없는 건은 지웁니다. 발행일이 지난 건은 추천하지 않습니다.</li>
       <li>추천 대상은 전단채와 같은 규칙입니다: 계좌보유(다른 관리자 고객) 제외, 현금성자산 50~500억·총자산 5,000억 이하, 주의 공시 제외. 우리 둘이 담당·성사한 곳은 예외로 넣습니다.</li>
@@ -1406,17 +1407,25 @@ async function bondUpload(file, out) {
     let P = null;
     for (const sn of wb.SheetNames) { const r = parseBondSheet(XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: true, defval: null })); if (r.items.length) { P = r; break; } }
     if (!P) { msg('발행회사 줄을 찾지 못했습니다. 회사채 발행정보 엑셀이 맞는지 확인해 주세요.'); return; }
+    await bondPreview(P, file.name, msg, '엑셀');
+  } catch (err) { console.error(err); msg('실패: ' + bondPerm(err)); }
+}
+
+// 엑셀·사진 공통: 읽은 내용을 표로 보여 주고 [반영하기]
+async function bondPreview(P, name, msg, kind) {
+  try {
     const old = await sb.from('bond_items').select('id,k');
     if (old.error) { msg(bondPerm(old.error)); return; }
     const oldK = new Map(old.data.map((x) => [x.k, x.id])), newK = new Set(P.items.map((x) => x.k));
     const gone = old.data.filter((x) => !newK.has(x.k));
     const td = (v) => `<td>${esc(v ?? '')}</td>`;
     msg('');
-    openSheet(`<h2>회사채 발행정보 올리기</h2><div class="sub">${esc(file.name)} · 자료 기준일 ${P.as_of ? fmtD(P.as_of) : '없음'} · ${P.items.length}건 (공모 ${P.items.filter((x) => x.section === '공모').length} · 사모 ${P.items.filter((x) => x.section === '사모').length})</div>
-      <div class="muted">엑셀과 같은지 확인해 주세요. 숫자는 엑셀 원문 그대로 저장합니다.</div>
+    const unk = (x) => /\?/.test([x.issuer, x.rating, x.issue_txt, x.tenor, x.amount_txt, x.mp_txt, x.band].join(' '));
+    openSheet(`<h2>회사채 발행정보 올리기</h2><div class="sub">${esc(name)} · 자료 기준일 ${P.as_of ? fmtD(P.as_of) : '없음'} · ${P.items.length}건 (공모 ${P.items.filter((x) => x.section === '공모').length} · 사모 ${P.items.filter((x) => x.section === '사모').length})</div>
+      <div class="muted">${kind === '사진' ? '<b style="color:#b42318">사진을 옮겨 적은 내용입니다. 숫자 하나하나 사진과 같은지 꼭 맞춰 보세요.</b>' : '엑셀과 같은지 확인해 주세요.'} 숫자는 원문 그대로 저장합니다.</div>
       <div style="overflow-x:auto;margin-top:6px"><table class="doc-tb wide"><thead><tr><th>발행회사</th><th>등급</th><th>발행일</th><th>만기</th><th>발행금액</th><th>민평·금리</th></tr></thead><tbody>
-      ${P.items.map((x) => `<tr>${td(x.issuer)}${td(x.rating)}${td(x.issue_txt)}${td(x.tenor)}${td(x.amount_txt)}${td(x.mp_txt || x.band)}</tr>${x.warn ? `<tr><td colspan="6" style="color:#b42318">⚠ ${esc(x.issuer)}: ${esc(x.warn)}</td></tr>` : ''}`).join('')}</tbody></table></div>
-      <div class="muted" style="margin-top:6px">새 건 ${P.items.filter((x) => !oldK.has(x.k)).length} · 고칠 건 ${P.items.filter((x) => oldK.has(x.k)).length} · 이번 엑셀에 없어 지울 건 ${gone.length}<br>발행일이 지난 건은 저장만 하고 추천하지 않습니다.</div>
+      ${P.items.map((x) => `<tr>${td(x.issuer)}${td(x.rating)}${td(x.issue_txt)}${td(x.tenor)}${td(x.amount_txt)}${td(x.mp_txt || x.band)}</tr>${unk(x) ? `<tr><td colspan="6" style="color:#b42318">⚠ ${esc(x.issuer)}: 읽지 못한 글자(?)가 있습니다. 취소하고 고쳐 주세요.</td></tr>` : ''}${x.warn ? `<tr><td colspan="6" style="color:#b42318">⚠ ${esc(x.issuer)}: ${esc(x.warn)}</td></tr>` : ''}`).join('')}</tbody></table></div>
+      <div class="muted" style="margin-top:6px">새 건 ${P.items.filter((x) => !oldK.has(x.k)).length} · 고칠 건 ${P.items.filter((x) => oldK.has(x.k)).length} · 이번 자료에 없어 지울 건 ${gone.length}<br>발행일이 지난 건은 저장만 하고 추천하지 않습니다.</div>
       <div class="btns"><button class="btn sec" data-close>취소</button><button class="btn" id="bok">반영하기</button></div>`, (p) => {
       $('#bok', p).onclick = async () => {
         const ok = $('#bok', p); ok.disabled = true;
@@ -1435,6 +1444,42 @@ async function bondUpload(file, out) {
   } catch (err) { console.error(err); msg('실패: ' + bondPerm(err)); }
 }
 
+// 사진으로 올리기: 무료 반자동(미팅 녹취와 같은 방식). 사진 + 요청문을 Claude 앱으로 보내고, 받은 표를 붙여넣음
+const BOND_IMG_PROMPT = `첨부한 사진은 '채권 발행예정 정보' 표입니다. 표를 글자 그대로 옮겨 주세요.
+규칙
+1) 첫 줄: 오른쪽 위 자료 기준일만 (예: 2026.12.28)
+2) 둘째 줄: 머리글을 사진 순서 그대로 | 로 구분 (예: 발행회사|신용등급|수요예측일|발행일|만기|발행금액(억원)(증액)|금리기준|금리밴드(bp,%)|민평(12.24기준)|대표주관회사(인수회사)|비고)
+3) 종목마다 한 줄, 칸은 | 로 구분. 한 칸 안의 두 줄은 띄어쓰기로 이어 씁니다. 빈 칸은 비워 둡니다.
+4) 숫자·쉼표·%·괄호·요일은 사진 그대로. 고치거나 계산하지 않습니다. 확실히 안 보이는 글자는 ? 로 씁니다.
+5) 공모·사모 구역이 나뉘어 있으면 구역 이름(예: 사모)을 한 줄로 씁니다.
+6) 표 아래 안내 문단은 한 문단씩 한 줄로 씁니다.
+7) 다른 설명 없이 결과만 코드 블록 하나로 주세요.`;
+function bondPhoto() {
+  openSheet(`<h2>사진으로 올리기</h2><div class="sub">발행정보 사진을 Claude 앱이 표로 옮기고, 그 결과를 여기 붙여넣습니다</div>
+    <div class="step"><b>1</b> 사진 고르기 → Claude 앱으로 보내기</div>
+    <input type="file" id="bpi" accept="image/*"><div id="bpm" class="muted" style="margin-top:6px"></div>
+    <textarea id="pt" style="position:absolute;left:-9999px"></textarea>
+    <div class="step" style="margin-top:12px"><b>2</b> Claude가 준 결과 붙여넣기</div>
+    <textarea id="bpt" rows="7" placeholder="2026.12.28&#10;발행회사|신용등급|…" style="width:100%"></textarea>
+    <div class="btns"><button class="btn sec" data-close>취소</button><button class="btn" id="bpr">읽기</button></div>`, (p) => {
+    $('#bpi', p).onchange = async (e) => {
+      const f = e.target.files[0]; if (!f) return;
+      const ok = await copyText(BOND_IMG_PROMPT, p);
+      try {
+        if (navigator.canShare?.({ files: [f] })) { await navigator.share({ files: [f], text: BOND_IMG_PROMPT }); $('#bpm', p).textContent = '보낸 뒤 Claude 답의 코드 블록을 복사해 2번에 붙여넣으세요.'; return; }
+      } catch (err) { if (err?.name === 'AbortError') return; }
+      $('#bpm', p).textContent = `${ok ? '요청문을 복사했습니다. ' : ''}Claude 앱에서 이 사진을 첨부하고 요청문을 붙여넣어 보내 주세요.`;
+    };
+    $('#bpr', p).onclick = async () => {
+      const P = parseBondSheet(bondTextRows($('#bpt', p).value));
+      if (!P.items.length) { toast('발행회사 머리글 줄을 찾지 못했습니다. Claude 답의 코드 블록 전체를 붙여넣어 주세요', 4000); return; }
+      if (!P.as_of) { toast('첫 줄에 자료 기준일(예: 2026.12.28)이 없습니다. 발행일의 해를 정할 수 없어 읽지 않았습니다', 4500); return; }
+      closeSheet();
+      await bondPreview(P, `사진 (${fmtD(P.as_of)} 자료)`, (t) => { const o = $('#bft'); if (o) o.textContent = t; }, '사진');
+    };
+  });
+}
+
 // 오늘 탭·위젯용 (전단채 cpHome과 같은 모양)
 async function bondHome() {
   const r = await sb.from('bond_items').select(BOND_COLS).order('issue_on', { ascending: true, nullsFirst: false }).order('idx');
@@ -1451,8 +1496,8 @@ async function renderBond() {
   setTitle('회사채 추천', '<a href="#/today">오늘</a>');
   const r = await sb.from('bond_items').select(BOND_COLS).order('issue_on', { ascending: true, nullsFirst: false }).order('idx');
   if (my !== S.rid) return;
-  const up = `<div class="card"><h3>회사채 발행정보 올리기</h3><div class="muted">사내 '채권 발행예정 정보' 엑셀을 고르면 바로 반영하고 추천을 다시 계산합니다. 두 분 모두 올릴 수 있습니다.</div>
-    <input type="file" id="bf" accept=".xlsx,.xls" style="margin-top:10px"><div id="bft" class="muted" style="margin-top:6px"></div></div>`;
+  const up = `<div class="card"><h3>회사채 발행정보 올리기</h3><div class="muted">사내 '채권 발행예정 정보' 엑셀이나 사진을 올리면 반영하고 추천을 다시 계산합니다. 두 분 모두 올릴 수 있습니다.</div>
+    <input type="file" id="bf" accept=".xlsx,.xls" style="margin-top:10px"><button class="btn sec" id="bph" style="margin-top:8px;width:100%">사진으로 올리기</button><div id="bft" class="muted" style="margin-top:6px"></div></div>`;
   if (r.error) { view().innerHTML = `<div class="card"><h3>회사채 추천 준비 중</h3><div class="muted">${esc(bondPerm(r.error))}</div></div>`; return; }
   const items = r.data || [];
   const ms = items.length ? await softRows(sb.from('bond_matches').select('id,item_id,company_id,score,reasons,status,companies(id,name,assignee,stage,phone,direct_phone)').in('item_id', items.map((i) => i.id)).order('score', { ascending: false })) : [];
@@ -1478,6 +1523,7 @@ async function renderBond() {
   view().innerHTML = up + (items.length ? `<div class="card"><h3>발행 예정<span class="cnt">${asOf ? `자료 ${fmtD(asOf)}` : ''} · ${live.length}건</span></h3>${live.map(card).join('') || '<div class="muted">발행일이 남은 건이 없습니다. 새 엑셀을 올려 주세요.</div>'}</div>
     ${past.length ? `<div class="card"><h3>발행일 지난 건<span class="cnt">${past.length}건</span></h3>${past.map(card).join('')}</div>` : ''}` : '<div class="card"><div class="muted">아직 올린 회사채 발행정보가 없습니다.</div></div>');
   $('#bf').onchange = (e) => e.target.files[0] && bondUpload(e.target.files[0], $('#bft'));
+  $('#bph').onclick = bondPhoto;
   const findM = (id) => ms.find((m) => m.id === +id);
   const setSt = async (id, st) => must(await sb.from('bond_matches').update({ status: st, reviewed_by: st === 'new' ? null : S.me.user_id, reviewed_at: st === 'new' ? null : new Date().toISOString() }).eq('id', id));
   $$('[data-bok]').forEach((x) => (x.onclick = async () => {

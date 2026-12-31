@@ -86,3 +86,13 @@ export function bondTenor(b) {
   const sh = ys.filter((y) => y <= 2), lo = ys.filter((y) => y >= 3);
   return { perp, short: sh.length > 0, long: lo.length > 0, shortT: sh.length ? Math.min(...sh) : null, longT: lo.length ? lo.join('/') : null };
 }
+
+// 사진으로 올린 발행정보: Claude 앱이 표를 읽어 준 글(탭 또는 | 로 칸 구분)을 엑셀과 같은 줄 목록으로 바꿉니다.
+// 첫 줄 기준일(2026.12.28), 머리글 줄(발행회사 …), 종목 줄, '사모' 같은 구역 줄, 아래 안내 문단을 그대로 받습니다.
+export function bondTextRows(text) {
+  const lines = String(text || '').replace(/\r/g, '').split('\n').map((l) => l.trim()).filter((l) => l && !/^```/.test(l) && !/^\|?\s*:?-{3,}/.test(l));
+  return lines.map((l) => {
+    const cells = l.includes('\t') ? l.split('\t') : l.includes('|') ? l.replace(/^\|/, '').replace(/\|$/, '').split('|') : [l];
+    return cells.map((c) => { const v = c.trim(); return v === '' || v === '-' ? null : v; });
+  });
+}
