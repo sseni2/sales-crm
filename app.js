@@ -1002,6 +1002,7 @@ async function renderManual() {
       <li>추천 대상은 전단채와 같은 규칙입니다: 계좌보유(다른 관리자 고객) 제외, 현금성자산 50~500억·총자산 5,000억 이하, 주의 공시 제외. 우리 둘이 담당·성사한 곳은 예외로 넣습니다.</li>
       <li>회사채는 만기에 맞는 돈인지 봅니다. <b>2년 이하</b>는 자금 유입 공시·만기 도래 등 곧 쓸 돈이 있는 곳, <b>3년 이상·신종(영구)</b>은 흑자이고 현금 비중 30% 이상이며 쓸 곳이 정해진 공시가 없는 곳만 추천합니다.</li>
       <li>한 기업은 발행 예정 회사채 중 가장 맞는 2건까지만 추천해, 건마다 다른 기업이 나옵니다.</li>
+      <li>추천 화면 '발행 예정' 제목 옆 <b>점수 기준</b>을 누르면 점수 산정표가 뜹니다.</li>
       <li>추천 줄의 [제안서]는 그 기업의 DART 공시·재무와 회사채 조건을 한 장으로 보여 줍니다. 운용 가정 금액·예상 이자는 예시입니다.</li>
       <li>당사가 대표주관·인수단에 든 건은 빨간 글씨로 표시합니다(자료 각주: 인수단 해당 트랜치 수요예측 참여 불가).</li>
       <li>요일이 자료 기준일과 다른 해와 맞는 줄(옛 자료가 섞였을 수 있음)은 ⚠로 알려 드립니다.</li>
@@ -1490,6 +1491,22 @@ async function bondHome() {
   return { items, latest, wait: new Set(ms.map((m) => m.companies?.id)).size, top: mine.slice(0, 2), latestN: mine.length, bond: true }; // wait = 추천된 기업 수(중복 제외)
 }
 
+// 점수 기준 도움말 (scripts/cp_match.mjs makeScorer와 같은 값 — 바꾸면 함께 고칠 것)
+const BOND_SCORE = [['보유 상품 만기가 발행일 ±2주 안', '+30'], ['(위가 없을 때) 보유 상품 만기 30일 안', '+15'], ['최근 60일 자금 유입 공시', '+25'],
+  ['당사 상품 만기 30일 안', '+20'], ['우리 고객(담당 또는 성사 기록)', '+15'], ['회사채 가입 이력 / 타사 회사채 보유', '+15 / +10'],
+  ['기업 등급 A / B', '+15 / +8'], ['3년 이상·신종 회사채에 맞는 장기 여유자금', '+10'], ['보유 금리가 이 회사채 금리보다 낮음', '+10'],
+  ['현금 비중(현금성자산÷총자산) 50% 이상 / 30% 이상', '+10 / +5'], ['영업 단계 관심·세미나참석·계좌개설·상품가입·관리중 / 접촉중', '+10 / +5'],
+  ['직통번호 있음', '+5'], ['별표', '+5'], ['최근 30일 안 접촉', '+5']];
+function bondScoreHelp() {
+  openSheet(`<h3>점수 기준</h3><table class="tbl" style="width:100%;font-size:14px">${BOND_SCORE.map(([a, b]) => `<tr><td>${a}</td><td style="text-align:right;white-space:nowrap"><b>${b}</b></td></tr>`).join('')}</table>
+    <ul class="muted" style="font-size:13px;padding-left:18px;margin-top:10px">
+      <li>먼저 거르는 조건: 계좌보유(다른 관리자 고객)·주의 공시 제외, 현금성자산 50~500억·총자산 5,000억 이하. 우리 담당·성사 기록은 예외.</li>
+      <li>만기별 조건: 2년 이하는 유입 공시·만기 도래·우리 고객 중 하나가 있어야 하고, 3년 이상·신종은 흑자·현금 비중 30% 이상·유입 공시 없음이어야 추천합니다.</li>
+      <li>20점 미만은 추천하지 않습니다. 한 건에 점수 높은 15곳, 한 기업은 최대 2건까지 나눕니다.</li>
+      <li>제안 금액 = 현금성자산의 20%를 5억 단위로 내림(최소 5억, 발행금액 이하).</li></ul>
+    <button class="btn sec" data-close style="width:100%;margin-top:8px">닫기</button>`);
+}
+
 // 검토 화면 #/bd
 async function renderBond() {
   const my = S.rid;
@@ -1520,10 +1537,11 @@ async function renderBond() {
       ${bondPast(b) ? '<div class="muted">발행일이 지나 추천하지 않습니다.</div>' : list.length ? list.map((m) => row(m, b)).join('') : '<div class="muted">대상 규모·계좌 조건에 맞는 추천이 없습니다.</div>'}</div>`;
   };
   const live = items.filter((b) => !bondPast(b)), past = items.filter(bondPast);
-  view().innerHTML = up + (items.length ? `<div class="card"><h3>발행 예정<span class="cnt">${asOf ? `자료 ${fmtD(asOf)}` : ''} · ${live.length}건</span></h3>${live.map(card).join('') || '<div class="muted">발행일이 남은 건이 없습니다. 새 엑셀을 올려 주세요.</div>'}</div>
+  view().innerHTML = up + (items.length ? `<div class="card"><h3>발행 예정<span class="cnt">${asOf ? `자료 ${fmtD(asOf)}` : ''} · ${live.length}건</span> <button class="linkbtn" id="bsh" style="font-size:12px">점수 기준</button></h3>${live.map(card).join('') || '<div class="muted">발행일이 남은 건이 없습니다. 새 엑셀을 올려 주세요.</div>'}</div>
     ${past.length ? `<div class="card"><h3>발행일 지난 건<span class="cnt">${past.length}건</span></h3>${past.map(card).join('')}</div>` : ''}` : '<div class="card"><div class="muted">아직 올린 회사채 발행정보가 없습니다.</div></div>');
   $('#bf').onchange = (e) => e.target.files[0] && bondUpload(e.target.files[0], $('#bft'));
   $('#bph').onclick = bondPhoto;
+  $('#bsh') && ($('#bsh').onclick = bondScoreHelp);
   const findM = (id) => ms.find((m) => m.id === +id);
   const setSt = async (id, st) => must(await sb.from('bond_matches').update({ status: st, reviewed_by: st === 'new' ? null : S.me.user_id, reviewed_at: st === 'new' ? null : new Date().toISOString() }).eq('id', id));
   $$('[data-bok]').forEach((x) => (x.onclick = async () => {
