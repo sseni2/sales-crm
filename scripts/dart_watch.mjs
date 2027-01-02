@@ -30,7 +30,9 @@ export async function getText(url, { gap = 600, tries = 4 } = {}) {
       return await res.text();
     } catch (e) { err = e; }
   }
-  throw new Error(`${url} → ${err?.message}`);
+  // 'fetch failed'만으로는 원인을 알 수 없어 아래 오류 코드(연결 시간 초과·끊김·주소 찾기 실패 등)를 함께 남김
+  const why = [err?.cause?.code, err?.cause?.message].filter(Boolean).join(' ');
+  throw new Error(`${url} → ${err?.message}${why ? ` (${why})` : ''}`);
 }
 
 // 하루치 공시 목록 전체 (100건씩 여러 쪽)
