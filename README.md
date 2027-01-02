@@ -108,7 +108,7 @@
 ## 공시 신호 (DART)
 
 - `supabase/daily.sql`을 SQL Editor에서 한 번 실행하면 켜집니다.
-- GitHub Actions `공시 신호`(dart.yml)가 07:05·19:35에 DART 오늘의 공시를 읽고 대상 기업 공시만 `signals`에 넣습니다. API 키는 필요 없습니다.
+- GitHub Actions `공시 신호`(dart.yml)가 매시 11분(예약이 늦어도 거의 매시간 한 번)에 DART 오늘의 공시를 읽고 대상 기업 공시만 `signals`에 넣습니다. API 키는 필요 없습니다.
 - 처음 한 번은 Actions에서 수동 실행할 때 `map`을 켜서 기업별 DART 고유번호를 채웁니다 (1시간 넘게 걸림). 이후 예약 실행이 100곳씩 이어서 채웁니다.
 - 분류 규칙은 `scripts/dart_lib.mjs`의 `RULES` (자금 유입·자금 지출·재무 공개·경영 변화·주의).
 - 60점 이상 신호가 새로 생기면 아침 알림에 '공시 신호 N건'이 함께 갑니다.

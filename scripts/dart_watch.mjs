@@ -1,5 +1,5 @@
 // 매일 GitHub Actions가 실행: DART 오늘의 공시에서 타겟 기업 공시를 찾아 영업 신호(signals)로 저장합니다.
-//   node scripts/dart_watch.mjs            오늘·어제 공시 (DAYS=N 이면 오늘부터 N일 전까지, 최대 60)
+//   node scripts/dart_watch.mjs            12시 전엔 오늘·어제, 뒤엔 오늘 공시 (DAYS=N 이면 오늘부터 N일 전까지, 최대 60)
 //   MAP=1 node scripts/dart_watch.mjs      기업 dart_url 원문을 열어 DART 고유번호(corp_code)를 채움 (LIMIT=N 개수 제한)
 //   DRY=1                                  DB에 쓰지 않고 결과만 출력
 // 필요: supabase/daily.sql 실행, 저장소 Secrets SUPABASE_SERVICE_KEY
@@ -100,7 +100,10 @@ async function mapCorpCodes(sb) {
 
 async function watch(sb) {
   const dry = !!process.env.DRY;
-  const days = Math.min(60, Math.max(0, parseInt(process.env.DAYS ?? '1', 10) || 0));
+  // DAYS가 없으면(예약 실행) 한국시간 12시 전에는 어제까지, 그 뒤에는 오늘만 읽음 — 매시 돌아도 DART에 부담이 적게
+  const kstHour = new Date(Date.now() + 9 * 36e5).getUTCHours();
+  const envDays = String(process.env.DAYS ?? '').trim();
+  const days = Math.min(60, Math.max(0, envDays === '' ? (kstHour < 12 ? 1 : 0) : parseInt(envDays, 10) || 0));
   // 1) 확인 + 고유번호가 있는 기업 목록
   const chk = await sb.from('signals').select('id', { head: true, count: 'exact' }).limit(1);
   if (missing(chk.error)) { console.log(NEED_SQL); return; }
