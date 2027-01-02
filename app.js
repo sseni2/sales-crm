@@ -15,7 +15,7 @@ let sharedText = (() => {
   return t;
 })();
 import { buildReport, reportFileName } from './export.js';
-import { ZONES, zoneOf, zoneByKey, pickZone, cashEvents, pickCalls, VISIT_RE, fmtEok } from './daily.js';
+import { ZONES, zoneOf, zoneByKey, pickZone, cashEvents, pickCalls, VISIT_RE, fmtEok, nextBizDay } from './daily.js';
 
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
 
@@ -151,7 +151,7 @@ async function route() {
   const [, name, id] = h.split('/');
   $$('#tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === (name === 'c' ? 'list' : name === 'trash' || name === 'manual' ? 'settings' : name === 'cp' || name === 'bd' || name === 'w' ? 'today' : name)));
   window.scrollTo(0, 0);
-  S.rid = (S.rid || 0) + 1;
+  const rid = S.rid = (S.rid || 0) + 1;
   try {
     if (name === 'list') await renderList();
     else if (name === 'c') await renderCompany(+id);
@@ -166,7 +166,7 @@ async function route() {
     else if (name === 'w') await renderWidget();
     else if (name === 'p') await renderProposal(id);
     else await renderToday();
-  } catch (err) { console.error(err); view().innerHTML = `<div class="empty">불러오지 못했습니다. 네트워크를 확인해 주세요.<br><small>${esc(err.message || err)}</small></div>`; }
+  } catch (err) { console.error(err); if (rid !== S.rid) return; view().innerHTML = `<div class="empty">불러오지 못했습니다. 네트워크를 확인해 주세요.<br><small>${esc(err.message || err)}</small></div>`; }
 }
 window.addEventListener('hashchange', () => {
   S.afterSave = null;
@@ -440,7 +440,11 @@ function parseYmd(s, now = new Date()) {
   let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
   if (m) return { date: `${m[1]}-${pad(+m[2])}-${pad(+m[3])}` };
   m = s.match(/^(\d{1,2})-(\d{1,2})$/);
-  if (m) return { date: `${now.getFullYear()}-${pad(+m[1])}-${pad(+m[2])}` };
+  if (m) { // 연도 없이 '1/15': 한 달 넘게 지난 날이면 내년 (12월에 적은 1월 만기)
+    let y = now.getFullYear(); const at = new Date(y, +m[1] - 1, +m[2]);
+    if (at < addDays(sod(now), -30)) y++; else if (at > addDays(sod(now), 340)) y--; // 1월에 적은 '12/28'(3주 안쪽 지난 날) = 지난해
+    return { date: `${y}-${pad(+m[1])}-${pad(+m[2])}` };
+  }
   m = s.match(/^(\d{4})(?:-(\d{1,2}))?$/);
   if (m) return { partial: m[2] ? `${m[1]}-${pad(+m[2])}` : m[1] };
   return {};
@@ -492,7 +496,10 @@ function parseMeeting(text) {
   const a = out.act;
   if (a.at) {
     const m = a.at.replace(/[./]/g, '-').match(/(?:(\d{4})-)?(\d{1,2})-(\d{1,2})(?:\D+(\d{1,2}):(\d{2}))?/);
-    if (m) a.when = new Date(+(m[1] || new Date().getFullYear()), +m[2] - 1, +m[3], +(m[4] || 9), +(m[5] || 0));
+    if (m) {
+      a.when = new Date(+(m[1] || new Date().getFullYear()), +m[2] - 1, +m[3], +(m[4] || 9), +(m[5] || 0));
+      if (!m[1] && a.when > addDays(new Date(), 60)) a.when.setFullYear(a.when.getFullYear() - 1); // 1월에 붙인 '12/30' 미팅 = 지난해
+    }
     else out.warn.push(`일시 "${a.at}"를 읽지 못해 지금 시각으로 넣습니다.`);
   }
   if (a.kind && !KINDS.includes(a.kind)) { out.warn.push(`유형 "${a.kind}"는 목록에 없어 '미팅'으로 넣습니다.`); a.kind = '미팅'; }
@@ -852,7 +859,7 @@ async function cpSaveEdit(it, ms, p) {
   // 검토 대기만 다시 계산
   const sig60 = new Date(Date.now() - 60 * 864e5).toISOString().slice(0, 10);
   const [cos, hold, deals, sigs] = await Promise.all([
-    allRows(() => sb.from('companies').select(CO_COLS).not('cash', 'is', null).neq('stage', '거절').order('id')),
+    allRows(() => sb.from('companies').select(CO_COLS + ',op_income,net_income').not('cash', 'is', null).neq('stage', '거절').order('id')), // 흑자 판정(회사채 3년 이상·신종)에 필요
     allRows(() => sb.from('holdings').select('company_id,product,currency,amount,rate,maturity_on').order('id')).catch(() => []),
     allRows(() => sb.from('deals').select('company_id,kind,product,maturity_on').order('id')),
     allRows(() => sb.from('signals').select('company_id,label,filed_on').eq('cat', 'inflow').gte('filed_on', sig60).not('company_id', 'is', null).order('id')).catch(() => []),
@@ -1028,7 +1035,7 @@ async function renderManual() {
     <h3>알림</h3>
     <ul>
       <li>설정 → <b>이 기기 알림 켜기</b>. 아이폰은 홈 화면에 추가한 앱에서만 켤 수 있습니다.</li>
-      <li>아침 8시 30분 전후: 오늘 연락할 곳·만기 / 저녁 6시 전후: 내일 연락할 곳 / 월요일 아침: 계좌 여부 확인 / 전단채가 새로 읽히면 바로.</li>
+      <li>아침 8시 23분 목표: 오늘 연락할 곳·만기·새 공시 신호 / 저녁 17시 53분 목표: 내일 연락할 곳 / 월요일 아침: 계좌 여부 확인. 예약 실행이 늦으면 아침은 12시, 저녁은 22시까지 늦게 갈 수 있습니다.</li>
       <li>앱 주소가 바뀌거나 휴대폰을 바꾸면 알림을 다시 켜야 합니다.</li>
     </ul>
     <h3>공시 신호</h3>
@@ -1045,7 +1052,7 @@ async function renderManual() {
     <h3>오늘 숫자 (위젯)</h3>
     <ul>
       <li>홈 화면의 영업노트 아이콘을 길게 누르면 <b>오늘 숫자</b>가 나옵니다. 끌어서 홈 화면에 두면 한 번에 열립니다. 설정 탭에서도 열 수 있습니다.</li>
-      <li>6칸: 오늘 연락할 곳(내 예약, 지난 것 포함) · 오늘 내 전화/목표 · 7일 안 만기(보유자산+당사 상품, 금액) · 전단채 제안 대기 · 공시 신호(7일) · 이번 달 성사(건수·금액). 빨간 칸은 오늘 처리할 것이 있다는 뜻입니다.</li>
+      <li>6칸: 오늘 연락할 곳(내 예약, 지난 것 포함) · 오늘 내 전화/목표 · 7일 안 만기(보유자산+당사 상품, 금액) · 회사채 제안 대기 · 공시 신호(7일) · 이번 달 성사(건수·금액). 빨간 칸은 오늘 처리할 것이 있다는 뜻입니다.</li>
       <li>칸을 누르면 해당 화면으로 갑니다. 열 때마다 새 숫자로 바뀝니다.</li>
     </ul>
     <h3>계좌 여부 일괄 갱신</h3>
@@ -1193,7 +1200,7 @@ async function renderProposal(id) {
     const b = (await sb.from('bond_items').select(BOND_COLS).eq('id', +bdm[1])).data?.[0];
     if (my !== S.rid) return;
     if (!b) { view().innerHTML = '<div class="empty">지워진 회사채 건입니다. 새 엑셀에 없으면 지워집니다.</div>'; return; }
-    const warnBox = () => (ourUnderwriter(b.managers) || b.warn ? `<div class="card noprint" style="border:1px solid #f3c4bf"><div class="muted" style="color:#b42318">${ourUnderwriter(b.managers) ? '⚠ 당사가 대표주관·인수단에 든 건입니다. 자료 각주상 인수단 해당 트랜치는 수요예측 참여가 불가합니다.' : ''}${b.warn ? `<br>⚠ ${esc(b.warn)}` : ''}${bondPast(b) ? '<br>발행일이 지난 건입니다.' : ''}</div></div>` : (bondPast(b) ? '<div class="card noprint"><div class="muted">발행일이 지난 건입니다.</div></div>' : ''));
+    const warnBox = () => (ourUnderwriter(b.managers) || b.warn ? `<div class="card noprint" style="border:1px solid #f3c4bf"><div class="muted" style="color:#b42318">${ourUnderwriter(b.managers) ? '⚠ 당사가 대표주관·인수단에 든 건입니다. 자료 각주상 인수단 해당 트랜치는 수요예측 참여가 불가합니다.' : ''}${b.warn ? `${ourUnderwriter(b.managers) ? '<br>' : ''}⚠ ${esc(b.warn)}` : ''}${bondPast(b) ? '<br>발행일이 지난 건입니다.' : ''}</div></div>` : (bondPast(b) ? '<div class="card noprint"><div class="muted">발행일이 지난 건입니다.</div></div>' : ''));
     if (!bdm[2]) {
       const ms = await softRows(sb.from('bond_matches').select('company_id,score,reasons,status,companies(name)').eq('item_id', b.id).neq('status', 'excluded').order('score', { ascending: false }));
       if (my !== S.rid) return;
@@ -1370,7 +1377,7 @@ const BOND_COLS = 'id,k,as_of,section,idx,issuer,rating,co_rating,demand_txt,iss
 async function bondScorer() {
   const sig60 = new Date(Date.now() - 60 * 864e5).toISOString().slice(0, 10);
   const [cos, hold, deals, sigs] = await Promise.all([
-    allRows(() => sb.from('companies').select(CO_COLS).not('cash', 'is', null).neq('stage', '거절').order('id')),
+    allRows(() => sb.from('companies').select(CO_COLS + ',op_income,net_income').not('cash', 'is', null).neq('stage', '거절').order('id')), // 흑자 판정(회사채 3년 이상·신종)에 필요
     allRows(() => sb.from('holdings').select('company_id,product,currency,amount,rate,maturity_on').order('id')).catch(() => []),
     allRows(() => sb.from('deals').select('company_id,kind,product,maturity_on').order('id')),
     allRows(() => sb.from('signals').select('company_id,label,filed_on').eq('cat', 'inflow').gte('filed_on', sig60).not('company_id', 'is', null).order('id')).catch(() => []),
@@ -1492,16 +1499,18 @@ async function bondHome() {
 }
 
 // 점수 기준 도움말 (scripts/cp_match.mjs makeScorer와 같은 값 — 바꾸면 함께 고칠 것)
-const BOND_SCORE = [['보유 상품 만기가 발행일 ±2주 안', '+30'], ['(위가 없을 때) 보유 상품 만기 30일 안', '+15'], ['최근 60일 자금 유입 공시', '+25'],
-  ['당사 상품 만기 30일 안', '+20'], ['우리 고객(담당 또는 성사 기록)', '+15'], ['회사채 가입 이력 / 타사 회사채 보유', '+15 / +10'],
-  ['기업 등급 A / B', '+15 / +8'], ['3년 이상·신종 회사채에 맞는 장기 여유자금', '+10'], ['보유 금리가 이 회사채 금리보다 낮음', '+10'],
+const BOND_SCORE = [['보유 상품 만기가 발행일 ±2주 안', '+30'], ['(위가 없을 때) 보유 상품 만기가 3일 전~30일 안', '+15'], ['최근 60일 자금 유입 공시', '+25'],
+  ['당사 상품 만기가 7일 전~30일 안', '+20'], ['우리 고객(담당 또는 성사 기록)', '+15'], ['당사 회사채·채권 가입 이력 / 타사 회사채·채권 보유', '+15 / +10'],
+  ['기업 등급 A / B', '+15 / +8'], ['3년 이상·신종 회사채에 맞는 장기 여유자금', '+10'], ['보유 원화 금리가 이 회사채 금리보다 낮음', '+10'],
   ['현금 비중(현금성자산÷총자산) 50% 이상 / 30% 이상', '+10 / +5'], ['영업 단계 관심·세미나참석·계좌개설·상품가입·관리중 / 접촉중', '+10 / +5'],
   ['직통번호 있음', '+5'], ['별표', '+5'], ['최근 30일 안 접촉', '+5']];
 function bondScoreHelp() {
+  const t = tgtGet();
   openSheet(`<h3>점수 기준</h3><table class="tbl" style="width:100%;font-size:14px">${BOND_SCORE.map(([a, b]) => `<tr><td>${a}</td><td style="text-align:right;white-space:nowrap"><b>${b}</b></td></tr>`).join('')}</table>
     <ul class="muted" style="font-size:13px;padding-left:18px;margin-top:10px">
-      <li>먼저 거르는 조건: 계좌보유(다른 관리자 고객)·주의 공시 제외, 현금성자산 50~500억·총자산 5,000억 이하. 우리 담당·성사 기록은 예외.</li>
-      <li>만기별 조건: 2년 이하는 유입 공시·만기 도래·우리 고객 중 하나가 있어야 하고, 3년 이상·신종은 흑자·현금 비중 30% 이상·유입 공시 없음이어야 추천합니다.</li>
+      <li>늘 빼는 곳: 거절 단계, 주의 공시(회생 등, 180일 안), 발행회사 자신.</li>
+      <li>그 밖에는 계좌없음이고 현금성자산 ${t.cashMin}~${t.cashMax}억·총자산 ${t.assetsMax.toLocaleString('ko-KR')}억 이하인 곳만 봅니다(설정 탭 '영업 대상 규모', 자료를 올린 기기 기준). 우리 담당·성사 기록이 있는 곳은 계좌·규모와 관계없이 봅니다.</li>
+      <li>만기별 조건: 2년 이하는 유입 공시·만기 도래·우리 고객 중 하나가 있어야 하고, 3년 이상·신종은 흑자(영업이익 또는 순이익 > 0)·현금 비중 30% 이상·유입 공시 없음이어야 추천합니다.</li>
       <li>20점 미만은 추천하지 않습니다. 한 건에 점수 높은 15곳, 한 기업은 최대 2건까지 나눕니다.</li>
       <li>제안 금액 = 현금성자산의 20%를 5억 단위로 내림(최소 5억, 발행금액 이하).</li></ul>
     <button class="btn sec" data-close style="width:100%;margin-top:8px">닫기</button>`);
@@ -1672,7 +1681,7 @@ async function renderToday() {
   const visDist = [...new Set(visits.map((v) => v.companies?.district).filter(Boolean))];
   const mineOr = `assignee.is.null,assignee.eq.${S.me.user_id}`, tg = tgtGet();
   const callQ = (ds) => sb.from('companies').select(CALL_COLS).in('district', ds).in('stage', ['미접촉', '접촉중']).or(mineOr)
-    .gte('cash', tg.cashMin).lte('cash', tg.cashMax).neq('account_status', '계좌보유');
+    .gte('cash', tg.cashMin).lte('cash', tg.cashMax).or('account_status.is.null,account_status.neq.계좌보유');
   const [pool, near] = await Promise.all([
     softRows(callQ(zd).order('cash', { ascending: false, nullsFirst: false }).limit(1000)),
     visDist.length ? softRows(callQ(visDist).not('direct_phone', 'is', null).limit(300)) : [],
@@ -1873,7 +1882,7 @@ async function renderList() {
       <select data-f="region"><option value="">지역 전체</option>${regions.map((r) => `<option${L.region === r ? ' selected' : ''}>${esc(r)}</option>`).join('')}</select>
       <select data-f="district"><option value="">구·군 전체</option>${dists.map((d) => `<option value="${esc(d.district)}"${L.district === d.district ? ' selected' : ''}>${esc(d.district)}${L.region ? '' : ' (' + esc(d.region) + ')'} ${d.n}</option>`).join('')}</select>
       <select data-f="grade"><option value="">등급 전체</option>${['A', 'B', 'C'].map((g) => `<option${L.grade === g ? ' selected' : ''}>${g}</option>`).join('')}</select>
-      <select data-f="acct"><option value="">계좌 전체</option><option value="none"${L.acct === 'none' ? ' selected' : ''}>계좌없음만</option><option value="have"${L.acct === 'have' ? ' selected' : ''}>계좌보유만</option></select>
+      <select data-f="acct"><option value="">계좌 전체</option><option value="none"${L.acct === 'none' ? ' selected' : ''}>계좌없음만</option><option value="have"${L.acct === 'have' ? ' selected' : ''}>계좌보유만</option><option value="check"${L.acct === 'check' ? ' selected' : ''}>대조필요만</option></select>
       <div class="amt"><select data-f="amt" aria-label="금액 기준">${Object.entries(AMT_COLS).map(([k, v]) => `<option value="${k}"${L.amt === k ? ' selected' : ''}>${v}</option>`).join('')}</select>
         <input id="amin" type="number" inputmode="decimal" step="any" placeholder="최소" value="${esc(L.min)}" aria-label="최소 금액(억)"><span>~</span>
         <input id="amax" type="number" inputmode="decimal" step="any" placeholder="최대" value="${esc(L.max)}" aria-label="최대 금액(억)"><span class="muted">억</span></div>
@@ -1902,6 +1911,7 @@ async function renderList() {
   $('#reset').onclick = () => { Object.assign(L, { q: '', stage: '', region: '', district: '', grade: '', acct: '', owner: '', sort: 'cash', amt: 'cash', min: '', max: '', _stale: true }); renderList(); };
   $('#assign').onclick = () => openBulkAssign();
   if (!L.rows.length || L._stale !== false) await fetchList();
+  if (my !== S.rid) return; // 불러오는 사이 다른 화면으로 옮겼으면 그리지 않음
   L._stale = false;
   draw();
 }
@@ -2082,13 +2092,13 @@ function nextBlock(due, owner, note = '', optional = true) {
   return `<label>다음 연락${optional ? ' (선택)' : ''}</label>${chips('nx', NEXT, '')}
     <div class="two" style="margin-top:8px"><input type="date" id="nd" value="${d ? ymd(d) : ''}"><input type="time" id="nt" value="${d ? hm(d) : '10:00'}" step="600"></div>
     <div class="two" style="margin-top:8px"><input id="nn" placeholder="예약 메모 — 일정에 표시 (예: 대표님 출장 후 재연락)" value="${esc(note)}"><select id="no">${memberOpts(owner || S.me.user_id)}</select></div>
-    <div class="muted" style="margin-top:6px">전날 18시와 당일 아침 8시 30분에 푸시 알림이 갑니다.</div>`;
+    <div class="muted" style="margin-top:6px">전날 저녁(17시 53분 목표)과 당일 아침(8시 23분 목표)에 푸시 알림이 갑니다.</div>`;
 }
 function bindNext(p) {
   $('[data-chips="nx"]', p).addEventListener('pick', (e) => {
     const code = e.detail, t = sod(); let d;
     if (/^\d+$/.test(code)) d = addDays(t, +code);
-    else if (code === 'm1') { d = new Date(t); d.setMonth(d.getMonth() + 1); }
+    else if (code === 'm1') { const y = t.getFullYear(), mo = t.getMonth() + 1; d = new Date(y, mo, Math.min(t.getDate(), new Date(y, mo + 1, 0).getDate())); } // 1/31 → 2/28
     else { const dow = t.getDay() || 7; d = addDays(addDays(t, 8 - dow), +code[1] - 1); }
     $('#nd', p).value = ymd(d);
   });
@@ -2107,7 +2117,7 @@ const QUICK = [
   { label: '거절', out: '관심없음/거절', days: 0, stage: '거절' },
 ];
 // 오늘부터 영업일 n일 뒤 (토·일 건너뜀)
-function bizDays(n) { let d = sod(); while (n > 0) { d = addDays(d, 1); if (d.getDay() % 6) n--; } return d; }
+function bizDays(n) { let d = sod(); while (n > 0) { d = nextBizDay(addDays(d, 1)); n--; } return d; } // 토·일·고정 공휴일 건너뜀(음력 명절 제외)
 async function openActivity(companyId, preset = {}) {
   if (preset.edit) return openActivityEdit(companyId, preset.edit);
   const c = must(await sb.from('companies').select('id,name,stage,assignee,district').eq('id', companyId).single());
@@ -2359,7 +2369,7 @@ async function renderPlan() {
   const cls = (d) => [ymd(d) === ymd(today) ? 'today' : '', mode === 'day' && ymd(d) === ymd(cur) ? 'on' : '', d.getDay() === 0 ? 'sun' : d.getDay() === 6 ? 'sat' : ''].filter(Boolean).join(' ');
   const strip = (s0) => `<div class="cal-wk">${[...Array(7)].map((_, i) => { const d = addDays(s0, i), n = (by[ymd(d)] || []).length;
     return `<button class="cal-d ${cls(d)}" data-d="${ymd(d)}"><span>${WD[d.getDay()]}</span><b>${d.getDate()}</b><i>${n ? n + '건' : ''}</i></button>`; }).join('')}</div>`;
-  const title = mode === 'day' ? `${cur.getFullYear()}. ${md(cur)}(${WD[cur.getDay()]})` : mode === 'week' ? `${md(start)} ~ ${md(addDays(start, 6))}` : `${cur.getFullYear()}년 ${cur.getMonth() + 1}월`;
+  const title = mode === 'day' ? `${cur.getFullYear()}. ${md(cur)}(${WD[cur.getDay()]})` : mode === 'week' ? `${start.getFullYear()}. ${md(start)} ~ ${md(addDays(start, 6))}` : `${cur.getFullYear()}년 ${cur.getMonth() + 1}월`;
   let body;
   if (mode === 'day') {
     const L = by[ymd(cur)] || [];
@@ -2487,9 +2497,9 @@ async function renderSettings() {
       ${!pushOK ? `<div class="note">${isIOS && !standalone ? '아이폰은 Safari 공유 버튼 → <b>홈 화면에 추가</b>로 설치한 뒤, 설치된 앱에서 알림을 켤 수 있습니다.' : '이 브라우저는 푸시 알림을 지원하지 않습니다. 휴대폰 Chrome(안드로이드)이나 홈 화면에 추가한 아이폰 앱에서 켜 주세요.'}</div>`
         : `<div class="muted">상태: <b>${thisSub && Notification.permission === 'granted' ? '이 기기 알림 켜짐 ✅' : '이 기기 알림 꺼짐'}</b> · 등록 기기 ${subs.length}대</div>
            <div class="btns"><button class="btn" id="pon">${thisSub ? '알림 다시 등록' : '이 기기 알림 켜기'}</button>${thisSub ? '<button class="btn sec" id="ptest">테스트 알림</button><button class="btn sec" id="poff">끄기</button>' : ''}</div>`}
-      <p class="muted">매일 <b>18시</b>에 내일 연락할 곳,<br><b>8시 30분</b>에 오늘 연락할 곳과 만기 예정을 알려 드립니다.<br>매주 <b>월요일 8시 30분</b>에는 계좌 여부 업데이트 알림을 함께 보냅니다.<br>(발송 서버 사정으로 최대 30분가량 늦을 수 있습니다)</p></div>
+      <p class="muted">매일 <b>17시 53분</b>에 내일 연락할 곳,<br><b>8시 23분</b>에 오늘 연락할 곳과 만기 예정을 알려 드립니다.<br>매주 <b>월요일 아침</b>에는 계좌 여부 업데이트 알림을 함께 보냅니다.<br>(GitHub 예약 실행이 늦으면 아침은 12시, 저녁은 22시까지 늦게 갈 수 있습니다)</p></div>
     <div class="card"><h3>영업 대상 규모</h3>
-      <div class="muted">콜 추천과 붙여넣은 전단채 추천에 쓰는 기준입니다(억 원). 계좌보유(다른 관리자 고객)는 늘 뺍니다.</div>
+      <div class="muted">콜 추천·회사채 추천(이 기기에서 올릴 때)·전단채 추천에 쓰는 기준입니다(억 원). 계좌보유(다른 관리자 고객)는 늘 뺍니다.</div>
       <div class="row" style="gap:6px;margin-top:4px">
         <div class="grow"><label>현금 최소</label><input id="tg1" type="number" inputmode="numeric" value="${tgtGet().cashMin}"></div>
         <div class="grow"><label>현금 최대</label><input id="tg2" type="number" inputmode="numeric" value="${tgtGet().cashMax}"></div>
@@ -2806,18 +2816,21 @@ const jctx = () => ({ sb, S, $, $$, esc, must, chips, chipVal, setTitle, view, t
 async function fetchAll(table, cols, order) {
   const out = [];
   for (let i = 0; ; i += 1000) {
-    const d = must(await sb.from(table).select(cols).order(order).range(i, i + 999));
+    let q = sb.from(table).select(cols).order(order);
+    if (order !== 'id') q = q.order('id'); // 같은 값이 많은 칸만으로 나누면 줄이 겹치거나 빠질 수 있음
+    const d = must(await q.range(i, i + 999));
     out.push(...d); if (d.length < 1000) break;
   }
   return out;
 }
+const fullDT = (d) => (d ? new Date(d).toLocaleString('ko-KR') : ''); // 파일에는 연도까지
 async function exportCSV(kind) {
   toast('파일 만드는 중…');
   let rows, head;
   if (kind === 'companies') {
     const d = await fetchAll('companies', '*', 'id');
     head = ['회사명', '대표자', '사업자번호', '지역', '구', '주소', '대표번호', '직통번호', '업종', '등급', '현금성자산(억)', '미처분잉여금(억)', '계좌대조', '출처', '단계', '담당', '최근접촉', '다음연락', '메모'];
-    rows = d.map((c) => [c.name, c.ceo, c.biz_no?.startsWith('M:') ? '' : c.biz_no, c.region, c.district, c.address, c.phone, c.direct_phone, c.industry, c.grade, c.cash, c.retained, c.account_status, c.source, c.stage, memberName(c.assignee), fmtDT(c.last_contact_at), fmtDT(c.next_at), c.memo]);
+    rows = d.map((c) => [c.name, c.ceo, c.biz_no?.startsWith('M:') ? '' : c.biz_no, c.region, c.district, c.address, c.phone, c.direct_phone, c.industry, c.grade, c.cash, c.retained, c.account_status, c.source, c.stage, memberName(c.assignee), fullDT(c.last_contact_at), fullDT(c.next_at), c.memo]);
   } else if (kind === 'activities') {
     const d = await fetchAll('activities', '*,companies(name)', 'occurred_at');
     head = ['일시', '회사명', '유형', '결과', '상대', '내용', '기록자'];

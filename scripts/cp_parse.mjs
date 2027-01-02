@@ -20,15 +20,18 @@ export function cleanBand(s) {
 
 const pad = (n) => String(n).padStart(2, '0');
 // 만기일: 2027-01-15, 27.01.15, 2027.1.15, 1/15, 1월 15일
-function findDate(line, base) {
+// pastDays: 글 날짜보다 이만큼(일) 앞선 날까지는 올해로 봄 (발행일 '12/23'을 1월에 올린 경우)
+function findDate(line, base, pastDays = 0) {
   let m = line.match(/(20\d{2})[.\-/년\s]+(\d{1,2})[.\-/월\s]+(\d{1,2})/);
   if (m) return `${m[1]}-${pad(+m[2])}-${pad(+m[3])}`;
   m = line.match(/(?<!\d)(\d{2})[.\-/](\d{1,2})[.\-/](\d{1,2})(?!\d)/);
   if (m) return `20${m[1]}-${pad(+m[2])}-${pad(+m[3])}`;
   m = line.match(/(?<![\d.])(\d{1,2})\s*[/월]\s*(\d{1,2})일?(?![\d.%])/);
   if (m && +m[1] >= 1 && +m[1] <= 12 && +m[2] >= 1 && +m[2] <= 31) {
-    const y = base.getUTCFullYear(), d = `${y}-${pad(+m[1])}-${pad(+m[2])}`;
-    return d < base.toISOString().slice(0, 10) ? `${y + 1}-${pad(+m[1])}-${pad(+m[2])}` : d; // 지난 날짜면 내년
+    const y = base.getUTCFullYear(), md = `${pad(+m[1])}-${pad(+m[2])}`;
+    const from = new Date(base.getTime() - pastDays * 864e5).toISOString().slice(0, 10);
+    for (const yy of [y - 1, y, y + 1]) if (`${yy}-${md}` >= from) return `${yy}-${md}`; // 기준보다 앞서면 다음 해
+    return `${y + 1}-${md}`;
   }
   return null;
 }
@@ -56,11 +59,14 @@ const days = (a, b) => Math.round((new Date(b + 'T00:00:00Z') - new Date(a + 'T0
 function findDates(line, base) {
   const parts = line.split(/\s*[~～∼]\s*/);
   if (parts.length === 2) {
-    const a = findDate(parts[0], base), b = findDate(parts[1], base);
+    const a = findDate(parts[0], base, 60), b = findDate(parts[1], base);
     if (a && b) {
-      // 만기일이 연도 없이 적혀 발행일보다 앞서면 다음 해
-      const m = b <= a ? `${+b.slice(0, 4) + 1}${b.slice(4)}` : b;
-      return { issue_on: a, maturity_on: m };
+      // 만기일이 연도 없이 적혀 발행일보다 앞서면 다음 해 (27/3/23처럼 연도가 있으면 그대로)
+      const yr = /20\d{2}|(?<!\d)\d{2}[.\-/]\d{1,2}[.\-/]\d{1,2}/.test(parts[1]);
+      const m = !yr && b <= a ? `${+b.slice(0, 4) + 1}${b.slice(4)}` : b;
+      // 발행일(연도 없음)이 만기보다 뒤면 지난해 발행
+      const i = a > m && !/20\d{2}|(?<!\d)\d{2}[.\-/]\d{1,2}[.\-/]\d{1,2}/.test(parts[0]) ? `${+a.slice(0, 4) - 1}${a.slice(4)}` : a;
+      return { issue_on: i, maturity_on: m };
     }
   }
   return { issue_on: null, maturity_on: findDate(line, base) };

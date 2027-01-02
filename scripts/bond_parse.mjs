@@ -21,7 +21,7 @@ function dateOf(t, asOf) {
   if (!m || !asOf) return { d: null };
   const mo = +m[1], da = +m[2], ay = +asOf.slice(0, 4), am = +asOf.slice(5, 7);
   const iso = (y) => `${y}-${String(mo).padStart(2, '0')}-${String(da).padStart(2, '0')}`;
-  const guess = mo < am - 3 ? ay + 1 : ay;
+  const guess = mo < am - 3 ? ay + 1 : mo > am + 8 ? ay - 1 : ay; // 기준일 1월 자료의 '12/29'는 지난해
   if (!m[3]) return { d: iso(guess) };
   const ok = (y) => WD[new Date(Date.UTC(y, mo - 1, da)).getUTCDay()] === m[3];
   if (ok(guess)) return { d: iso(guess) };

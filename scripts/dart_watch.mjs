@@ -11,12 +11,14 @@ import { parseDailyList, classify, kstYmd, DART_LIST, DART_VIEW, corpCodeFromVie
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// DART는 짧은 간격으로 많이 부르면 막힐 수 있어 요청 사이를 띄우고, 실패하면 두 번 더 시도합니다.
+// DART는 짧은 간격으로 많이 부르면 막힐 수 있어 요청 사이를 띄우고, 실패하면 더 시도합니다.
+// (12/31 두 번 'fetch failed'로 실행 전체가 멈춰, 다시 시도 간격을 5·15·30초로 늘림)
 let lastAt = 0;
-export async function getText(url, { gap = 600, tries = 3 } = {}) {
+const BACKOFF = [0, 5000, 15000, 30000];
+export async function getText(url, { gap = 600, tries = 4 } = {}) {
   let err;
   for (let i = 0; i < tries; i++) {
-    const wait = lastAt + gap * (i + 1) - Date.now();
+    const wait = lastAt + gap + (BACKOFF[i] ?? 30000) - Date.now();
     if (wait > 0) await sleep(wait);
     lastAt = Date.now();
     try {
@@ -117,9 +119,12 @@ async function watch(sb) {
   // 2) 날짜별 공시 목록 → 타겟 기업만 → 분류
   let all = 0, hit = 0, kept = 0, added = 0;
   const cats = {};
+  const failed = [];
   for (let off = 0; off >= -days; off--) {
     const ymd = kstYmd(off);
-    const { total, rows } = await fetchDay(ymd);
+    let day;
+    try { day = await fetchDay(ymd); } catch (e) { failed.push(ymd); console.log(`${ymd}: 목록을 읽지 못함 — ${e.message} (다음 실행에서 다시 읽음)`); continue; }
+    const { total, rows } = day;
     const mine = rows.filter((r) => byCode.has(r.corpCode));
     const sig = [];
     for (const r of mine) {
@@ -142,6 +147,8 @@ async function watch(sb) {
     console.log(`${ymd}: 전체 ${total}건(읽음 ${rows.length}) → 타겟 기업 ${mine.length}건 → 신호 ${sig.length}건${dry ? '' : `, 새로 저장 ${n}건`}`);
   }
   console.log(`합계: 공시 ${all}건, 타겟 ${hit}건, 신호 ${kept}건, 새로 저장 ${added}건`, JSON.stringify(cats));
+  // 읽지 못한 날이 있으면 나머지는 저장한 뒤 실패로 끝내 Actions 기록에 남김
+  if (failed.length) throw new Error(`DART 목록을 읽지 못한 날: ${failed.join(', ')}`);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
